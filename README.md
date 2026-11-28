@@ -1,7 +1,7 @@
 # Foundation (`v0.5.6` — Beta)
 
 [![Beta Release](https://img.shields.io/github/v/release/StreamItAllGit/Foundation?include_prereleases&label=Beta%20Release&color=f59e0b)](https://github.com/StreamItAllGit/Foundation/releases)
-[![Documentation Site](https://img.shields.io/badge/Docs-GitHub%20Pages-0ea5e9)](https://streamitallgit.github.io/Foundation/)
+[![Documentation Site](https://github.com/StreamItAllGit/Foundation/actions/workflows/pages.yml/badge.svg)](https://streamitallgit.github.io/Foundation/)
 [![CI Build & Tests](https://github.com/StreamItAllGit/Foundation/actions/workflows/ci.yml/badge.svg)](https://github.com/StreamItAllGit/Foundation/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/StreamItAllGit/Foundation?color=22c55e)](LICENSE)
 ![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4)
@@ -26,6 +26,11 @@ flowchart LR
 ---
 
 ## 1. Hello World (Consumer Quickstart)
+
+### Install / Wire Up
+- **C# (`.NET 8`):** Reference `Dev/src/Foundation.Core/Foundation.Core.csproj` (or run `python Dev/tools/sync_foundation_sdk.py --sync-consumer path/to/App`).
+- **Python (`3.12+`):** `pip install -e Dev/src/foundation_core` (pure stdlib, zero external dependencies).
+- **React / TypeScript:** Import components from `@foundation/ui` (`Dev/src/Foundation.UI/Web`).
 
 ```csharp
 using Foundation.Core;
@@ -111,7 +116,7 @@ python Dev/tools/run_sandbox_e2e.py --app-id myapp --version 0.1.0 --installer p
 ## 5. Releases, Governance & License
 
 - **GitHub Beta Releases:** [github.com/StreamItAllGit/Foundation/releases](https://github.com/StreamItAllGit/Foundation/releases) (`v0.5.6` Beta SDK ZIP, release notes & SHA-256 checksums)
-- **Lifecycle State:** [active.state](active.state) (`v0.5.6` — Beta, Public Repository)
+- **Release Track:** `v0.5.6` — Beta (Public Repository)
 - **License:** Distributed under the [MIT License](LICENSE).
 - **Security & Contributing:** See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Clean-Room & Zero-PII Guarantee:** Contains zero copyrighted ROMs, BIOS dumps, proprietary keys, or workstation-specific credentials/paths.

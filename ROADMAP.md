@@ -55,7 +55,7 @@ v0.5.6 (Beta) --> v0.6.0 (TrayDaemonHost + Python foundation_core.server + Self-
 - **Installer & Hub:** Tier 2 `InstallerEngineCore` + `InstallerThemeOptions` (`v0.2.0`), `foundation_core` (`v0.1.0`–`v0.1.2` in [`Dev/src/foundation_core/`](Dev/src/foundation_core/)), and [`sync_foundation_sdk.py`](Dev/tools/sync_foundation_sdk.py).
 
 ### `v0.2.0` — Universal Tooling & Component Expansion
-- **Root Dev Tooling (`Dev\tools\`):** [`build_release_universal.py`](Dev/tools/build_release_universal.py), [`notion_task_helper.py`](Dev/tools/notion_task_helper.py).
+- **Root Dev Tooling (`Dev\tools\`):** [`build_release_universal.py`](Dev/tools/build_release_universal.py).
 - **UI & Primitives (`@foundation/ui v0.2.0`):** `CliArgumentHelper`, `BoundedTailStream`, `CappedSharedLogSink`, `UniversalDataTable`, `ResponsiveTable`, `SchemaSettingsRenderer`, `ModalDialog`, `ConfirmActionModal`, `StyledTooltip`, `GlobalTerminalDrawer`, `TerminalToolbarAndFilters`.
 
 ### `v0.3.0` — Consolidation & Tier 1 Installer Wizard (`Installer v0.2.1`)
