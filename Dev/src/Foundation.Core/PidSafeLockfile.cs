@@ -5,10 +5,11 @@
 
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace Foundation.Core;
 
@@ -51,6 +52,10 @@ public sealed record PidSafeLockEnvelope
 /// </summary>
 public sealed class PidSafeLockfile : IDisposable
 {
+    private const string IsoUtcFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+    private static readonly string s_hostName = Environment.MachineName;
+    private static readonly string s_currentProcessStartTimeUtc = ComputeCurrentProcessStartTimeUtcString();
+    private static long s_tempSeq;
     private bool _disposed;
 
     public string LockFilePath { get; }
@@ -94,31 +99,32 @@ public sealed class PidSafeLockfile : IDisposable
             Directory.CreateDirectory(dir);
         }
 
-        if (IsLockedByLiveProcess(fullPath, out activeHolder))
+        if (IsLockedByLiveProcessCore(fullPath, out activeHolder, out bool fileExisted))
         {
             lockHandle = null;
             return false;
         }
 
         // If an orphan lock exists on disk from a dead or recycled PID, break it cleanly.
-        if (File.Exists(fullPath))
+        if (fileExisted)
         {
             try { File.Delete(fullPath); } catch { /* ignore */ }
         }
 
         DateTime nowUtc = DateTime.UtcNow;
         TimeSpan ttl = leaseDuration ?? TimeSpan.FromMinutes(15);
+        string nowStr = nowUtc.ToString(IsoUtcFormat, CultureInfo.InvariantCulture);
         var envelope = new PidSafeLockEnvelope
         {
             SchemaVersion = 1,
             AppId = appId,
             Pid = Environment.ProcessId,
-            ProcessStartTimeUtc = GetCurrentProcessStartTimeUtcString(),
-            HostName = Environment.MachineName,
+            ProcessStartTimeUtc = s_currentProcessStartTimeUtc,
+            HostName = s_hostName,
             Operation = string.IsNullOrWhiteSpace(operation) ? "exclusive-lock" : operation,
-            AcquiredAtUtc = nowUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-            HeartbeatAtUtc = nowUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-            ExpiresAtUtc = nowUtc.Add(ttl).ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+            AcquiredAtUtc = nowStr,
+            HeartbeatAtUtc = nowStr,
+            ExpiresAtUtc = nowUtc.Add(ttl).ToString(IsoUtcFormat, CultureInfo.InvariantCulture)
         };
 
         WriteEnvelopeAtomically(fullPath, envelope);
@@ -138,8 +144,8 @@ public sealed class PidSafeLockfile : IDisposable
         TimeSpan ttl = leaseDuration ?? TimeSpan.FromMinutes(15);
         Envelope = Envelope with
         {
-            HeartbeatAtUtc = nowUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-            ExpiresAtUtc = nowUtc.Add(ttl).ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+            HeartbeatAtUtc = nowUtc.ToString(IsoUtcFormat, CultureInfo.InvariantCulture),
+            ExpiresAtUtc = nowUtc.Add(ttl).ToString(IsoUtcFormat, CultureInfo.InvariantCulture)
         };
         WriteEnvelopeAtomically(LockFilePath, Envelope);
     }
@@ -148,30 +154,39 @@ public sealed class PidSafeLockfile : IDisposable
     /// Inspects a lockfile on disk and returns true ONLY if the holding process is still alive with a matching start time
     /// and an unexpired lease.
     /// </summary>
-    public static bool IsLockedByLiveProcess(string lockFilePath, out PidSafeLockEnvelope? envelope)
+    public static bool IsLockedByLiveProcess(string lockFilePath, out PidSafeLockEnvelope? envelope) =>
+        IsLockedByLiveProcessCore(lockFilePath, out envelope, out _);
+
+    private static bool IsLockedByLiveProcessCore(string lockFilePath, out PidSafeLockEnvelope? envelope, out bool fileExisted)
     {
         envelope = null;
+        fileExisted = false;
         if (string.IsNullOrWhiteSpace(lockFilePath) || !File.Exists(lockFilePath))
         {
             return false;
         }
 
+        fileExisted = true;
         try
         {
-            string raw = File.ReadAllText(lockFilePath, Encoding.UTF8);
-            envelope = JsonSerializer.Deserialize(raw, FoundationCoreJsonContext.Default.PidSafeLockEnvelope);
+            using var fs = new FileStream(lockFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length == 0)
+            {
+                return false;
+            }
+            envelope = JsonSerializer.Deserialize(fs, FoundationCoreJsonContext.Default.PidSafeLockEnvelope);
             if (envelope is null || envelope.Pid <= 0)
             {
                 return false;
             }
 
-            if (DateTimeOffset.TryParse(envelope.ExpiresAtUtc, out DateTimeOffset expiresAt) &&
+            if (DateTimeOffset.TryParse(envelope.ExpiresAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset expiresAt) &&
                 expiresAt < DateTimeOffset.UtcNow)
             {
                 return false;
             }
 
-            if (!string.Equals(envelope.HostName, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(envelope.HostName, s_hostName, StringComparison.OrdinalIgnoreCase))
             {
                 // Cross-host network lock is respected until its lease expires.
                 return true;
@@ -183,7 +198,7 @@ public sealed class PidSafeLockfile : IDisposable
                 return false;
             }
 
-            if (DateTimeOffset.TryParse(envelope.ProcessStartTimeUtc, out DateTimeOffset expectedStart))
+            if (DateTimeOffset.TryParse(envelope.ProcessStartTimeUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset expectedStart))
             {
                 DateTime actualStartUtc = proc.StartTime.ToUniversalTime();
                 double driftSeconds = Math.Abs((actualStartUtc - expectedStart.UtcDateTime).TotalSeconds);
@@ -206,27 +221,42 @@ public sealed class PidSafeLockfile : IDisposable
         }
     }
 
-    public static string GetCurrentProcessStartTimeUtcString()
+    public static string GetCurrentProcessStartTimeUtcString() => s_currentProcessStartTimeUtc;
+
+    private static string ComputeCurrentProcessStartTimeUtcString()
     {
         try
         {
             using Process current = Process.GetCurrentProcess();
-            return current.StartTime.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+            return current.StartTime.ToUniversalTime().ToString(IsoUtcFormat, CultureInfo.InvariantCulture);
         }
         catch
         {
-            return DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+            return DateTime.UtcNow.ToString(IsoUtcFormat, CultureInfo.InvariantCulture);
         }
     }
 
     private static void WriteEnvelopeAtomically(string path, PidSafeLockEnvelope envelope)
     {
-        string tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        string tempPath = $"{path}.{Environment.ProcessId}.{Interlocked.Increment(ref s_tempSeq)}.tmp";
         try
         {
-            string json = JsonSerializer.Serialize(envelope, FoundationCoreJsonContext.Default.PidSafeLockEnvelope);
-            File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(tempPath, path, overwrite: true);
+            using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
+            {
+                JsonSerializer.Serialize(fs, envelope, FoundationCoreJsonContext.Default.PidSafeLockEnvelope);
+            }
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tempPath, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 5)
+                {
+                    Thread.Sleep(5 * attempt);
+                }
+            }
         }
         finally
         {
@@ -245,16 +275,46 @@ public sealed class PidSafeLockfile : IDisposable
         }
         _disposed = true;
 
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(LockFilePath))
+                {
+                    return;
+                }
+                File.Delete(LockFilePath);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < 4)
+                {
+                    Thread.Sleep(5);
+                }
+            }
+            catch
+            {
+                return;
+            }
+        }
+
+        // If another contender holds an open handle preventing unlink, truncate so the live PID lease is cleared immediately.
         try
         {
             if (File.Exists(LockFilePath))
             {
+                using (var fs = new FileStream(LockFilePath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    fs.SetLength(0);
+                    fs.Flush(flushToDisk: true);
+                }
                 File.Delete(LockFilePath);
             }
         }
         catch
         {
-            // Ignore cleanup failure on exit
+            // Ignore cleanup failure on exit once truncated
         }
     }
 }

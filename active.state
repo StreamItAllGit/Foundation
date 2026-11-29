@@ -7,18 +7,18 @@
   "containerTier": "Tier A (4-Folder)",
   "ecosystemTier": "Tier1_Infrastructure",
   "appArchetype": "SDK",
-  "version": "0.5.6",
-  "activeMilestone": "0.6.0",
+  "version": "0.6.0",
+  "activeMilestone": "0.7.0",
   "goalMajorVersion": "1.0.0",
   "stateChangedDate": "2026-11-04",
-  "lastVersionDate": "2026-11-28",
+  "lastVersionDate": "2026-11-29",
   "productionSubpath": null,
   "supersededBy": null,
   "tasklistDetailLevel": 3,
   "openTaskCount": 0,
-  "completedTaskCount": 61,
+  "completedTaskCount": 68,
   "projectLead": "Stream",
-  "openReportCount": 1,
+  "openReportCount": 2,
   "isPublicRepo": true,
   "requireHumanReviewBeforePush": false,
   "gates": {
@@ -28,7 +28,7 @@
     "isInspecterVerified": true,
     "isTessaSynced": true
   },
-  "notes": "Foundation v0.5.6 shipped (Beta — Pre-1.0): NativeAOT Win32 Installer, slim embedded uninstaller extraction, Start Menu & single-profile fixes, Python DPAPI & Standard 44 sidecars, lock-free SqliteWalPool WAL init, ReleaseUpdaterClient, WebSocket Test Viewer Hub, and full Phase 3 verification (63/63 C#, 29/29 Python, P0/P1/P3=0, 12/12 Stage 2 sandbox).",
+  "notes": "Foundation v0.6.0 pre-packaging docs/state synced (Beta — Pre-1.0): shared TrayDaemonHost (C# Foundation.UI + Python foundation_core.tray_daemon), pure-stdlib foundation_core.server + server_sse (TieredAuthEngine PBKDF2/HMAC parity, suite.manifest.json, 401/disconnect-safe SSE), zero-NuGet Foundation.Launcher verified self-update check & staged handoff, PidSafeLockfile Windows handle contention fix, 0 PY-003 hits, split pages.yml build->deploy, and full Phase 3 verification (66/66 C# Release & Debug, 32/32 Python unittest, P0/P1/P3/PY-003=0, 7.63 MB NativeAOT, 12/12 Stage 2 sandbox, /optimize gains).",
   "discordPost": {
     "isEnabled": true,
     "serverName": null,
@@ -39,5 +39,5 @@
     "secretEnvKey": "DISCORD_WEBHOOK_FOUNDATION",
     "autoPostOnRelease": true
   },
-  "updatedAtUtc": "2026-11-28T20:21:00.000Z"
+  "updatedAtUtc": "2026-11-29T10:32:00.000Z"
 }

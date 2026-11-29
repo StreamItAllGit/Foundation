@@ -7,6 +7,21 @@ and this project adheres to strict 3-part [Semantic Versioning (`MAJOR.MINOR.PAT
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+### Added
+- **Shared Single-Instance `TrayDaemonHost` (`Foundation.UI\Desktop\TrayDaemonHost.cs` & `foundation_core.tray_daemon`):** Unified tray icon, menu builder, `PidSafeLockfile`/`PidSentinelLock` orphan lock cleanup, 63-character tooltip clamping (`ClampNotifyIconTooltip` / `clamp_notify_tooltip`), busy-badge HICON creation and `DestroyIcon` cleanup before adapter disposal, periodic lease heartbeat refreshes, and `ProcessExit`/`CancelKeyPress`/`atexit`/signal teardown (`HeadlessTrayIconAdapter`, `WinFormsTrayIconAdapter`, `HeadlessTrayBackend`, `Win32TrayBackend`).
+- **Pure-Stdlib Python Companion Auth & Bounded SSE (`foundation_core.server` & `server_sse`):** Added `TieredAuthConfig`, `TieredAuthEvaluation`, `TieredAuthEngine` (C#-wire-compatible PBKDF2-SHA256 `100,000` rounds & 30-day HMAC-SHA256 cookies), `load_or_build_suite_manifest`, `BoundedSseLogBroker`, and `FoundationCompanionHttpServer` serving `/api/v1/health`, `/api/v1/suite/manifest`, `/api/suite/manifest`, `/suite.manifest.json`, `/api/v1/auth/status`, and `401`-gated SSE `/api/v1/logs/stream` with ring-buffer replay, coalesced burst flushing, and clean disconnect cleanup.
+- **Zero-NuGet `Foundation.Launcher` Self-Update Check & Staged Handoff (`LauncherUpdaterContracts.cs`, `LauncherUpdateSecurity.cs`, `LauncherSelfUpdater.cs`):** Added `LauncherUpdateOptions`, `LauncherUpdateCheckResult`, `LauncherStagedUpdateResult`, `LauncherStagedHandoffManifest` (`latestVersion`, `releaseUrl`, `isUpdateAvailable`, `stagedUpdatePath`, `sha256Hex`, `verifiedAtUtc`, `createdAtUtc` + AOT `LauncherUpdaterJsonContext`), `RootLauncherOptions.UpdateOptions`, and `RootLauncherHost.CheckForUpdateAsync`. Enforces HTTPS/SSRF/DNS IP blocking, `10s` connect / `30s` read-stall timeouts, `10 MB` JSON cap, `(Content-Length * 1.10) + 512 MB` disk headroom, live `Programs\` path refusal, ping-pong `64 KB` `ArrayPool<byte>` single-pass SHA-256 (`SHA256SUMS.txt` feed support), optional `wintrust.dll` `WinVerifyTrust` Authenticode check, `.part` auto-delete on mismatch/signature failure, and `staged-update.handoff.json` handoff.
+- **Verification & Optimization Coverage (`FoundationV060DaemonAndUpdaterTests.cs`, `test_v060_server_and_tray.py`):** Verified `66/66` C# Release & Debug `/warnaserror` (`0` warnings), `32/32` Python `unittest` (`0` warnings), `audit_scanner.py` (`P0=0, P1=0, P3=0, PY-003=0`), NativeAOT `AotSmoke.exe` (`7.63 MB`, `0` .NET runtime PE imports), `12/12` `run_sandbox_e2e.py --no-subst` (`hostDiffCount == 0`), live Tray/SSE/Updater smoke checks, and measured throughput gains (`-99.4%` tray toggle, `-87.3%` SSE 500 lines, `-44.0%` auth evaluation, `-35.8%` registry read/write).
+
+### Changed
+- **GitHub Pages Workflow Concurrency Split (`.github/workflows/pages.yml`):** Split Pages deployment into sequential `build` -> `deploy` (`needs: build`, `cancel-in-progress: false`) to prevent artifact upload/deploy races on back-to-back pushes.
+- **Unified `0.6.0` SemVer Lockstep & `pseudo_registry.py`:** Aligned `.NET 8` assemblies, `ShellBrandingOptions.SdkVersion`, `@foundation/ui`, `foundation_core` (`SDK_VERSION = "0.6.0"`), `pseudo_registry.py` (`"0.6.0"` envelope + shared-read-safe unlock/backoff optimizations), `Dev\tools\`, manifests, Root Quartet, and Manual Shelf on `0.6.0`.
+
+### Fixed
+- **Cross-Language `PidSafeLockfile` Contention Deadlock (`Dev/src/Foundation.Core/PidSafeLockfile.cs`):** Added `Dispose()` 5-attempt retry + 0-byte truncation fallback under Windows shared handle contention, `TryReadAllTextShared` (`FileShare.ReadWrite | FileShare.Delete`), and cached host/process start time.
+- **`PY-003` Exception Hygiene (`Dev/tools/exebox_stream.py`, `Dev/tools/notion_task_helper.py`):** Replaced all `5` silent `except ...: pass` blocks with explicit `contextlib.suppress(...)` (`0` `PY-003` findings).
+
 ## [0.5.6] - 2026-11-28
 ### Added
 - **Pure Win32 NativeAOT-Ready `Foundation.Installer` (`Foundation.Installer.csproj`, `Win32Native.cs`, `Win32FolderPicker.cs`, `InstallerWizardForm*.cs`, `StandardInstallerHost.cs`):** Replaced `System.Windows.Forms` (`UseWindowsForms`) and `System.Drawing` with pure Win32 P/Invoke UI (`CreateWindowExW`, DWM dark titlebar, `PerMonitorV2` DPI scaling, owner-drawn buttons, `COMCTL32` progress/tooltips, COM `IFileOpenDialog` folder picker, and `[JsonSerializable]` AOT contexts across `Foundation.Core` & `Foundation.Installer`), reducing standalone `win-x64` Online Setup binaries by ~89–95% with zero `.NET` runtime prerequisites.
@@ -199,37 +214,4 @@ and this project adheres to strict 3-part [Semantic Versioning (`MAJOR.MINOR.PAT
 - **Network Transfer & Archive Extraction (`Foundation.Core`, `Foundation.Sidecars`):** Sanitized `opts.JobId` (`:` ADS fix), recovered HTTP `416`, excluded `400/401/403/404/410` from `IsTransient`, and enforced `ResponseHeadersTimeout` in `SafeNetworkTransfer.cs`; added LZMA/Deflate64 `7z.exe` fallback and nested `::` inspection in `SevenZipAndZipInspector.cs`.
 - **Launcher Wait, Relative Arg Rebase & Signal Forwarding (`Foundation.Launcher`):** Fixed `ShouldWaitForChild` (`--wait`, `--open`, `--check-updates`, `--register-assoc`), rebased caller-CWD relative path arguments, and forwarded Ctrl+C in `RootLauncherHost.cs`.
 
-## [0.3.1] - 2026-11-13
-### Added
-- **Pure-`.NET` Timing, Lock-Free Audio, PNG & Overlay Primitives in `Foundation.Core.dll` (`v0.3.1`, `net8.0`)**:
-  - [`HighResFramePacer.cs`](Dev/src/Foundation.Core/HighResFramePacer.cs): `IDisposable` frame pacer with Windows `winmm.dll` `timeBeginPeriod(1)`/`timeEndPeriod(1)`, sleep+spinwait pacing, unlocked mode (`TargetFps <= 0`), and 120-frame `CurrentFps`/`AverageFrameMs`/`P99FrameMs` telemetry.
-  - [`AudioRingBuffer.cs`](Dev/src/Foundation.Core/AudioRingBuffer.cs): Lock-free SPSC ring buffer (`Volatile.Read`/`Volatile.Write`) for interleaved `short`/`float` PCM samples with smooth ramp-to-zero underrun attenuation.
-  - [`WavCaptureWriter.cs`](Dev/src/Foundation.Core/WavCaptureWriter.cs), [`RgbaPngWriter.cs`](Dev/src/Foundation.Core/RgbaPngWriter.cs), and [`PixelOverlayCanvas.cs`](Dev/src/Foundation.Core/PixelOverlayCanvas.cs): Deterministic 16-bit RIFF/WAV capture, pure-.NET lossless RGBA PNG encoder (`ZLibStream` + IEEE CRC32), and Porter-Duff `SrcOver` RGBA canvas with built-in 5×7 ASCII bitmap font.
-- **BYO Optical/Archive Extractor & Static Recomp Contracts in `Foundation.Retro.dll` (`v0.1.1`, `net8.0`)**:
-  - [`MediaContainerExtractor.cs`](Dev/src/Foundation.Retro/MediaContainerExtractor.cs): Extracts/verifies `.iso`, `.bin`+`.cue`, `.chd` (`chdman`), `.7z` (`7z`/`7za`), and `.zip` (`ZipArchive` + `AssertPathContained` zip-slip guard) with SHA-256 checksum validation and `ToolResolver` graceful fallback.
-  - [`RecompContracts.cs`](Dev/src/Foundation.Retro/RecompContracts.cs): Added `IRecompHost`, `IRecompGameModule`, `IRecompModuleManifest`, `IRecompRenderBackend`, `RecompHostOptions`, `RecompFrameStats`, `RecompPatchDescriptor`, and `DiscChecksumEntry`.
-- **`Foundation.Installer.dll` (`v0.2.2`) Resilience & `AllowAutoStart` Toggle**:
-  - Added [`FileLockRetryHelper.cs`](Dev/src/Foundation.Installer/FileLockRetryHelper.cs) (`10` attempts, `150ms -> 250ms -> 500ms` backoff) across `InstallerEngine.InstallAndExtract.cs`, `InstallerEngineCore.cs`, and `InstallerEngineCore.BackupAndVerify.cs`.
-  - Added backward-compatible trailing `bool AllowAutoStart = true` on `InstallerAppDescriptor` and `InstallerThemeOptions`; setting `false` hides/disables Startup shortcut UI, rebalances checkboxes (`Y = 42` / `74`), and clamps `--autostart`.
-  - Added [`FoundationV031PrimitivesTests.cs`](Dev/tests/Foundation.Tests/FoundationV031PrimitivesTests.cs) verifying `v0.3.1` Core, Retro, and Installer APIs with `0` warnings.
-
-### Changed
-- **SDK Version Bump (`v0.3.1`):** Updated `Directory.Build.props` (`0.3.1`), `Foundation.Retro.csproj` (`0.1.1`), `Foundation.Installer.csproj` (`0.2.2`), `Foundation.UI.csproj`, `ShellBrandingOptions.SdkVersion`, `sync_foundation_sdk.py`, `active.state`, `AGENTS.md`, `ARCHITECTURE.md`, and `INTERFACES.md`.
-
-## [0.3.0] - 2026-11-07
-### Added
-- **Turnkey 4-Pillar `StandardInstallerHost`, Parameterized `InstallerEngine` & Multi-Partial `InstallerWizardForm` in `Foundation.Installer.dll` (`v0.2.1`)**:
-  - Promoted `InstallerAppDescriptor`, `InstallerRuntimeContext`, `InstallerConfigOverride`, `InstallManifest`, `InstallerOperationResult`, `InstallerEngine` partials, `InstallerWizardForm` partials, and `StandardInstallerHost.Run(InstallerAppDescriptor, string[], Assembly?)` into `Foundation.Installer.dll` (`v0.2.1`).
-- **Canonical Terminal Drawer Core (`@foundation/ui v0.2.0` — [`terminalDrawerCore.ts`](Dev/src/Foundation.UI/Web/components/terminalDrawerCore.ts)):**
-  - Added pure types and functions implementing docked resizable terminal drawer contracts.
-- **Dual-Target Vanilla ES Module & Stylesheet ([`foundation-terminal.js`](Dev/src/Foundation.UI/WebAssets/foundation-terminal.js), [`foundation-terminal.css`](Dev/src/Foundation.UI/WebAssets/foundation-terminal.css))**:
-  - Authored self-contained Vanilla ES Module exporting `mountFoundationTerminalDrawer(options)` + `window.FoundationTerminalDrawer` with mobile filter toggle (`Flt`) and responsive geometry rules.
-- **Automated SDK Publisher & Consumer Sync Pipeline ([`sync_foundation_sdk.py`](Dev/tools/sync_foundation_sdk.py), [`Foundation.UI.csproj`](Dev/src/Foundation.UI/Foundation.UI.csproj))**:
-  - Added `sync_foundation_sdk.py` publishing compiled DLL/XML/WebAssets/`foundation_core`/`tools` snapshots to `<PROJECTS_ROOT>\SharedLibs\Foundation\` and supporting `--sync-consumer <ProjectRoot>`.
-- **Terminal Drawer & SDK Sync Unit Test Suite ([`FoundationTerminalDrawerTests.cs`](Dev/tests/Foundation.Tests/FoundationTerminalDrawerTests.cs))**:
-  - Added 3 unit tests verifying `@foundation/ui v0.2.0` React components, Vanilla ES Module `foundation-terminal.js`/`foundation-terminal.css`, `<400 LOC` limits, and `sync_foundation_sdk.py` publishing and consumer sync.
-
-### Changed
-- **Upgraded React 19 `GlobalTerminalDrawer` & `TerminalToolbarAndFilters` to the canonical terminal drawer specification (`@foundation/ui v0.2.0`)**.
-
-*(Older 0.1.x–0.2.x history trimmed keeping the last 3 minor release lines (`0.5`/`0.4`/`0.3`); snapshots preserved in Archive\\.)*
+*(Older 0.1.x–0.3.x history trimmed keeping the last 3 minor release lines (`0.6`/`0.5`/`0.4`); snapshots preserved in Archive\\.)*

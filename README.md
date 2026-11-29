@@ -1,4 +1,4 @@
-# Foundation (`v0.5.6` — Beta)
+# Foundation (`v0.6.0` — Beta)
 
 [![Beta Release](https://img.shields.io/github/v/release/StreamItAllGit/Foundation?include_prereleases&label=Beta%20Release&color=f59e0b)](https://github.com/StreamItAllGit/Foundation/releases)
 [![Documentation Site](https://github.com/StreamItAllGit/Foundation/actions/workflows/pages.yml/badge.svg)](https://streamitallgit.github.io/Foundation/)
@@ -8,11 +8,11 @@
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB)
 ![React / TypeScript](https://img.shields.io/badge/React%20%2F%20TypeScript-19-61DAFB)
 
-> **Release Status:** **Beta (`v0.5.6` — Pre-1.0)**. Foundation and all sibling projects default to Beta until explicitly promoted out of Beta at `v1.0.0`.
+> **Release Status:** **Beta (`v0.6.0` — Pre-1.0)**. Foundation and all sibling projects default to Beta until explicitly promoted out of Beta at `v1.0.0`.
 
-**Modular `.NET 8`, React/TypeScript, and pure-stdlib Python SDK** for Windows desktop apps, installers, sandboxing, SQLite persistence, and UI automation.
+**Modular `.NET 8`, React/TypeScript, and pure-stdlib Python SDK** for Windows desktop apps, installers, sandboxing, SQLite persistence, tray daemons, companion auth/SSE servers, and UI automation.
 
-> **Highlights in `v0.5.6`:** NativeAOT-ready Win32 P/Invoke `Foundation.Installer` (zero WinForms/runtime bloat) + slim embedded uninstaller extraction + Start Menu collision guard, pure-stdlib Python `foundation_core.{secrets,sidecars}` DPAPI/hash-sidecar parity, lock-free `SqliteWalPool` WAL init, and verified ReleaseHub GitHub/R2 fallback updates ([full release notes](CHANGELOG.md#056---2026-11-28)).
+> **Highlights in `v0.6.0`:** Shared `TrayDaemonHost` across C# (`Foundation.UI`) and Python (`foundation_core.tray_daemon`) with zombie lock cleanup, pure-stdlib Python `foundation_core.server` / `server_sse` (`TieredAuthEngine`, `suite.manifest.json`, and `401`/disconnect-safe SSE streaming), zero-NuGet `Foundation.Launcher` verified self-update check + staged handoff, cross-language lock contention fix, and Pages workflow split ([full release notes](CHANGELOG.md#060---2026-11-29)).
 
 ```mermaid
 flowchart LR
@@ -64,21 +64,18 @@ with open_wal_sqlite(opts.data_dir / "app.db") as conn:
 
 ---
 
-## 3. Subproject Architecture Overview (`v0.5.6` — Beta)
+## 3. Subproject Architecture (`v0.6.0` — Beta)
 
-- **C# Core & Runtime (`Dev/src/Foundation.Core/` — `27` files, `net8.0`):**
-  - Environment, sandboxing & registry: [`AppEnvironment`](Dev/src/Foundation.Core/AppEnvironment.cs) (`--data-dir`, `--config`, `--log-dir`, `--port`, `--dry-run`, `UiPresentationMode`), [`KnownFolderPaths`](Dev/src/Foundation.Core/KnownFolderPaths.cs) (with child-`USERPROFILE` `Desktop`/`Documents`/`AppData` unmapping), [`SandboxEnvironmentSeam`](Dev/src/Foundation.Core/SandboxEnvironmentSeam.cs) (`ExitCode = 3` containment guards with Windows 8.3 `GetLongPathNameW` normalization), [`JsonHivePlatformRegistry`](Dev/src/Foundation.Core/JsonHivePlatformRegistry.cs) (`IPlatformRegistry` atomic `.tmp -> .bak` hive + `WindowsPlatformRegistry`), [`SandboxDriveController`](Dev/src/Foundation.Core/SandboxDriveController.cs).
-  - Resiliency, media & primitives: [`HighResFramePacer`](Dev/src/Foundation.Core/HighResFramePacer.cs) (with VRR late-latch `BeginLateLatchFrame` / `WaitBeforePresent*`), [`AudioRingBuffer`](Dev/src/Foundation.Core/AudioRingBuffer.cs), [`WavCaptureWriter`](Dev/src/Foundation.Core/WavCaptureWriter.cs), [`RgbaPngWriter`](Dev/src/Foundation.Core/RgbaPngWriter.cs), [`PixelOverlayCanvas`](Dev/src/Foundation.Core/PixelOverlayCanvas.cs), [`QrCodeEncoder`](Dev/src/Foundation.Core/QrCodeEncoder.cs) (zero-dependency ISO/IEC 18004 V1–V10 ECC-M QR matrix & SVG renderer), [`GranularSettingsManager`](Dev/src/Foundation.Core/GranularSettingsManager.cs), [`RollingFileBackupStore`](Dev/src/Foundation.Core/RollingFileBackupStore.cs) (rotating `.tmp -> .bak` snapshots with bounded pruning), [`DpapiSecretStore`](Dev/src/Foundation.Core/DpapiSecretStore.cs), [`SqliteWalPool`](Dev/src/Foundation.Core/SqliteWalPool.cs), [`PidSafeLockfile`](Dev/src/Foundation.Core/PidSafeLockfile.cs), [`HeartbeatLogger`](Dev/src/Foundation.Core/HeartbeatLogger.cs), [`CrashBundleService`](Dev/src/Foundation.Core/CrashBundleService.cs), [`JobObjectGuard`](Dev/src/Foundation.Core/JobObjectGuard.cs), [`SafeNetworkTransfer`](Dev/src/Foundation.Core/SafeNetworkTransfer.cs) (`DownloadVerifiedAsync` with HTTPS-only, SSRF/cloud-metadata IP & DNS blocking, validated redirects, TLS 1.2/1.3, and byte-size checks), [`ToolResolver`](Dev/src/Foundation.Core/ToolResolver.cs), [`HybridModuleLoader`](Dev/src/Foundation.Core/HybridModuleLoader.cs).
-- **Retro & Sidecar Libraries (`Dev/src/Foundation.Retro/` [`8` files] + `Dev/src/Foundation.Sidecars/` [`5` files], `net8.0`):**
-  - 41-platform catalog (`ConsoleSystemCatalog`), No-Intro/Redump/RA/CMP streaming DAT parser, headerless ROM stripper + binary magic sniffer, IPS/BPS/UPS soft patcher, [`MediaContainerExtractor`](Dev/src/Foundation.Retro/MediaContainerExtractor.cs) (`.iso`, `.bin`+`.cue`, `.chd`, `.7z`, `.zip`), static recompilation contracts ([`RecompContracts`](Dev/src/Foundation.Retro/RecompContracts.cs), [`RecompTierAndBackendContracts`](Dev/src/Foundation.Retro/RecompTierAndBackendContracts.cs)), single-pass multi-hasher, ZIP/7z `-slt` inspector + TorrentZip builder, `.hash` v1 sidecars, and `.hklock` / `.coexistence.json` v2 coordination.
-- **Server, Launcher, UI, Installer & Automation (`net8.0` / `net8.0-windows`):**
-  - **Web & Auth Server (`Foundation.Server`, `3` files):** Tiered localhost/Tailscale/PBKDF2/HMAC authentication and `/api/v1/suite/manifest` endpoints.
-  - **Clean-Root Launcher (`Foundation.Launcher`, `2` files):** [`RootLauncherHost`](Dev/src/Foundation.Launcher/RootLauncherHost.cs) + [`RootLauncherOptions`](Dev/src/Foundation.Launcher/RootLauncherOptions.cs) (zero-dependency `AttachConsole(-1)` shim, extensible sync/value/path flags including suite diagnostics/automation switches, non-swallowing optional flags, relative arg rebasing, Ctrl+C forwarding).
-  - **Desktop & Web UI (`Foundation.UI` + `@foundation/ui`):** `AppEnvironment`-aware [`DisposableWebViewHostForm`](Dev/src/Foundation.UI/Desktop/DisposableWebViewHostForm.cs), STA dialogs, tray badges, React 19 UI components, and Vanilla ES terminal drawer.
-  - **Declarative, Ownership-Guarded & Dual Online/Offline Installer (`Foundation.Installer`):** NativeAOT-ready Win32 [`StandardInstallerHost`](Dev/src/Foundation.Installer/StandardInstallerHost.cs), declarative [`InstallerManifestStore`](Dev/src/Foundation.Installer/InstallerManifestStore.cs) (`installer.manifest.json` `schemaVersion: 2`, canonical `suiteId` with `suiteName` legacy fallback, `installerDeliveryKind` [`onlineSetup` / `offlineSetup` / `portableZip`], `payloadDownloadUrl`, `payloadFallbackUrls`, `betaPin`, `payloadAssets[]`, `single-line` / `multi-line`, `lightweight` / `full` / `custom`, 2-line tooltips, theme tokens, slim embedded `.uninstaller.exe.gz` extraction), [`InstallerEngine.Ownership.cs`](Dev/src/Foundation.Installer/InstallerEngine.Ownership.cs) (`ProductName` directory-ownership guard with `ProductMismatch:` refusal + `FOREIGN APP DETECTED` badge and wildcard-free uninstaller/trampoline cleanup), [`InstallerEngine.OnlinePayload.cs`](Dev/src/Foundation.Installer/InstallerEngine.OnlinePayload.cs) (HTTPS + SHA-256 + byte-size verified downloads & `--offline-bundle <zipOrDir>` fallback), Start Menu file-collision guard, single-profile radio collapse, and self-healing `HKCU\Software\StreamItAll\LastInstallBaseDir` fresh-install memory.
-  - **Focus-Free UI Automation (`Foundation.Automation`, `5` files):** Opt-in `127.0.0.1` loopback server ([`AutomationLoopbackServer`](Dev/src/Foundation.Automation/AutomationLoopbackServer.cs)) with Bearer `401` + `Host`/`Origin` `403` enforcement, WinForms-free [`IAutomationSurfaceTarget`](Dev/src/Foundation.Automation/AutomationContracts.cs) + [`AutomationCliHelper`](Dev/src/Foundation.Automation/AutomationCliHelper.cs) (`TryCreateForSurface` + `WinFormsAutomationSurfaceTarget`), focus-free managed mouse dispatch (`Win32VirtualInputDriver`, `0` `SendInput` or `SetFocus()` steals) & window-scoped keyboard/tree inspection, and PNG window/framebuffer snapshots (`POST /v1/snapshot` & in-memory `GET /v1/snapshot.png`).
-- **Python SDK & Dev Tooling ([`Dev/src/foundation_core/`](Dev/src/foundation_core/) + [`Dev/tools/`](Dev/tools/)):**
-  - Pure-stdlib Python `foundation_core` (`0.5.6`, `dependencies = []`) with 1:1 C# 4-drive sandbox (`sandbox_seam.py` with 8.3 `GetLongPathNameW` and child-`USERPROFILE` unmapping) and atomic JSON pseudo-registry (`pseudo_registry.py`) parity, Windows `crypt32` DPAPI secret vault (`secrets.py`), streaming hashing / `.hash` v1 / `.archive_hashes.json` / `.hklock` sidecars (`sidecars.py`), subcommand `--help` CLI passthrough and `<data_dir>/config/settings.json` defaults (`cli.py`), `GranularSettingsStore` (`settings.py`), `PRAGMA user_version` SQLite WAL + read-only `VACUUM INTO` integrity checks (`db.py`), `±2s` PID-reuse verification + heartbeats (`locks.py`), structured ring-buffered logging (`logging.py`), Zero-PII crash JSON bundles (`crash_dumper.py`), and loopback HTTP + PNG snapshot parity (`automation.py`), plus universal sandbox orchestration (`sandbox_ctl.py`), 12-point isolated sandbox E2E verification (`run_sandbox_e2e.py`), WebSocket + UDP live GUI stream helpers (`ExeboxStreamHelpers.ps1` / `exebox_stream.py`), and hardlink-safe atomic release validation scripts.
+| Module / Package | Target | Primary Capabilities |
+|---|---|---|
+| [`Foundation.Core`](Dev/src/Foundation.Core/) | `net8.0` | `AppEnvironment`, 4-drive `SandboxEnvironmentSeam`, `JsonHivePlatformRegistry`, `SqliteWalPool`, `GranularSettingsManager`, `RollingFileBackupStore`, `DpapiSecretStore`, `PidSafeLockfile`, `SafeNetworkTransfer`, `ReleaseUpdaterClient`, `HighResFramePacer`, `QrCodeEncoder` |
+| [`Foundation.Retro`](Dev/src/Foundation.Retro/) & [`Sidecars`](Dev/src/Foundation.Sidecars/) | `net8.0` | 41-platform catalog, DAT parser, headerless ROM stripper, IPS/BPS/UPS patcher, `.iso`/`.chd`/`.7z` extractor, static recomp contracts, `.hash` v1 & `.hklock` sidecars |
+| [`Foundation.Server`](Dev/src/Foundation.Server/) | `net8.0` | Kestrel tiered auth (`Localhost`, `Tailscale`, `PBKDF2`, `HMAC` cookie, `Bearer` token) & `/api/v1/suite/manifest` endpoints |
+| [`Foundation.Launcher`](Dev/src/Foundation.Launcher/) | `net8.0-windows` | Zero-NuGet clean-root launcher (`AttachConsole`, relative arg rebase, Ctrl+C forwarding) & `LauncherSelfUpdater` (HTTPS/SSRF-safe check, pooled SHA-256, optional Authenticode & staged handoff) |
+| [`Foundation.UI`](Dev/src/Foundation.UI/) & `@foundation/ui` | `net8.0-windows` / React 19 | `DisposableWebViewHostForm`, `TrayDaemonHost` (lock-backed tray icon, busy badge, cleanup), 10 React components & Vanilla ES terminal drawer |
+| [`Foundation.Installer`](Dev/src/Foundation.Installer/) | NativeAOT Win32 | Pure Win32 dark setup wizard, `ProductName` ownership guard, Dual Online/Offline Setup, slim embedded uninstaller & `LastInstallBaseDir` recovery |
+| [`Foundation.Automation`](Dev/src/Foundation.Automation/) | `net8.0-windows` | Opt-in `127.0.0.1` loopback (`401`/`403`), `IAutomationSurfaceTarget`, focus-free virtual input & offscreen PNG snapshots |
+| [`foundation_core`](Dev/src/foundation_core/) & [`Dev/tools/`](Dev/tools/) | Python `3.12+` | Pure-stdlib CLI, settings, SQLite WAL/migrations, DPAPI, sidecars, 4-drive sandbox, pseudo-registry, `TrayDaemonHost`, `server`/`server_sse` (tiered auth + bounded SSE), & release/E2E tools |
 
 ---
 
@@ -99,7 +96,7 @@ dotnet test Dev/Foundation.sln -c Release -p:TreatWarningsAsErrors=true
 python -m unittest discover -s Dev/tests/foundation_core -v
 
 # 3. Publish compiled SDK snapshot (DLLs, @foundation/ui, foundation_core, tools)
-python Dev/tools/sync_foundation_sdk.py --publish --version 0.5.6 --ui-version 0.5.6 --configuration Release
+python Dev/tools/sync_foundation_sdk.py --publish --version 0.6.0 --ui-version 0.6.0 --configuration Release
 
 # 4. Sync pinned SDK into a downstream consumer directory
 python Dev/tools/sync_foundation_sdk.py --sync-consumer path/to/ConsumerProject
@@ -115,8 +112,8 @@ python Dev/tools/run_sandbox_e2e.py --app-id myapp --version 0.1.0 --installer p
 
 ## 5. Releases, Governance & License
 
-- **GitHub Beta Releases:** [github.com/StreamItAllGit/Foundation/releases](https://github.com/StreamItAllGit/Foundation/releases) (`v0.5.6` Beta SDK ZIP, release notes & SHA-256 checksums)
-- **Release Track:** `v0.5.6` — Beta (Public Repository)
+- **GitHub Beta Releases:** [github.com/StreamItAllGit/Foundation/releases](https://github.com/StreamItAllGit/Foundation/releases) (`v0.6.0` Beta SDK ZIP, release notes & SHA-256 checksums)
+- **Release Track:** `v0.6.0` — Beta (Public Repository)
 - **License:** Distributed under the [MIT License](LICENSE).
 - **Security & Contributing:** See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Clean-Room & Zero-PII Guarantee:** Contains zero copyrighted ROMs, BIOS dumps, proprietary keys, or workstation-specific credentials/paths.

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import json
 import os
 import time
@@ -20,12 +21,10 @@ def resolve_notion_ids(data_dir: str | Path | None = None) -> tuple[str, str]:
     if (not task_id or not hub_id) and data_dir is not None:
         cfg_path = Path(data_dir) / "notion.config.json"
         if cfg_path.exists():
-            try:
+            with suppress(OSError, json.JSONDecodeError):
                 cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
                 task_id = task_id or str(cfg.get("taskBackboneDataSourceId", "")).strip()
                 hub_id = hub_id or str(cfg.get("projectsHubPageId", "")).strip()
-            except (OSError, json.JSONDecodeError):
-                pass
 
     return task_id, hub_id
 

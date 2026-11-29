@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import ctypes
 from dataclasses import dataclass
 import json
@@ -61,14 +62,12 @@ def _post_json(url: str, payload: dict[str, Any], timeout_s: float = 2.0) -> boo
 
 def get_viewer_hub_health(hub_url: str = DEFAULT_HUB_URL, timeout_s: float = 1.5) -> dict[str, Any] | None:
     url = f"{hub_url.rstrip('/')}/api/v1/health"
-    try:
+    with suppress(OSError, urllib.error.URLError, ValueError):
         with urllib.request.urlopen(url, timeout=timeout_s) as resp:
             if resp.status == 200:
                 parsed = json.loads(resp.read().decode("utf-8"))
                 if isinstance(parsed, dict) and parsed.get("ok"):
                     return parsed
-    except (OSError, urllib.error.URLError, ValueError):
-        pass
     return None
 
 
@@ -163,13 +162,11 @@ def start_exebox_desktop_stream(
         if proc.poll() is not None:
             break
         if ctrl_file.is_file():
-            try:
+            with suppress(OSError):
                 raw = ctrl_file.read_text(encoding="utf-8").strip()
                 if raw.isdigit() and int(raw) > 0:
                     ctrl_port = int(raw)
                     break
-            except OSError:
-                pass
         time.sleep(0.05)
 
     return ExeboxStreamHandle(
@@ -260,7 +257,7 @@ def stop_exebox_desktop_stream(handle: ExeboxStreamHandle | subprocess.Popen[str
     if handle is None:
         return
     proc = handle.process if isinstance(handle, ExeboxStreamHandle) else handle
-    try:
+    with suppress(OSError, subprocess.SubprocessError):
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -268,13 +265,9 @@ def stop_exebox_desktop_stream(handle: ExeboxStreamHandle | subprocess.Popen[str
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=2.0)
-    except (OSError, subprocess.SubprocessError):
-        pass
     if isinstance(handle, ExeboxStreamHandle):
-        try:
+        with suppress(OSError):
             handle.control_port_file.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def start_exebox_live_stream(

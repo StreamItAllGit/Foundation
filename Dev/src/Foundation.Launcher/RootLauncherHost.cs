@@ -8,6 +8,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Foundation.Launcher;
 
@@ -83,6 +85,11 @@ public static class RootLauncherHost
 
         return chosen;
     }
+
+    public static Task<LauncherUpdateCheckResult> CheckForUpdateAsync(
+        LauncherUpdateOptions options,
+        CancellationToken cancellationToken = default) =>
+        LauncherSelfUpdater.CheckForUpdateAsync(options, customHandler: null, cancellationToken: cancellationToken);
 
     public static int Run(string appExecutableRelativePath, string displayName, string[] args) =>
         Run(appExecutableRelativePath, displayName, args, options: null);

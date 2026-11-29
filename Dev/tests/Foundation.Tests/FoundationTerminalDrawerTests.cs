@@ -88,10 +88,10 @@ public sealed class FoundationTerminalDrawerTests
         Assert.Contains("coalesceTerminalLogBatch", indexText);
 
         string pkgText = File.ReadAllText(pkgPath);
-        Assert.Contains("\"version\": \"0.5.6\"", pkgText);
+        Assert.Contains("\"version\": \"0.6.0\"", pkgText);
 
         var branding = new ShellBrandingOptions { AppId = "test", DisplayName = "Test" };
-        Assert.Equal("0.5.6", branding.SdkVersion);
+        Assert.Equal("0.6.0", branding.SdkVersion);
     }
 
     [Fact]
@@ -161,8 +161,8 @@ public sealed class FoundationTerminalDrawerTests
                 ArgumentList =
                 {
                     scriptPath,
-                    "--version", "0.5.6",
-                    "--ui-version", "0.5.6",
+                    "--version", "0.6.0",
+                    "--ui-version", "0.6.0",
                     "--publish",
                     "--sync-consumer", tempConsumer
                 },
@@ -181,7 +181,7 @@ public sealed class FoundationTerminalDrawerTests
 
             foreach (string sharedDir in new[]
             {
-                Path.Combine(tempSharedLibs, "v0.5.6"),
+                Path.Combine(tempSharedLibs, "v0.6.0"),
                 Path.Combine(tempSharedLibs, "Latest")
             })
             {
@@ -192,6 +192,9 @@ public sealed class FoundationTerminalDrawerTests
                 Assert.True(File.Exists(Path.Combine(sharedDir, "WebAssets", "components", "GlobalTerminalDrawer.tsx")));
                 Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "__init__.py")));
                 Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "automation.py")));
+                Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "server.py")));
+                Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "server_sse.py")));
+                Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "tray_daemon.py")));
                 Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "secrets.py")));
                 Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "sidecars.py")));
                 Assert.True(File.Exists(Path.Combine(sharedDir, "foundation_core", "sidecars_locks.py")));
@@ -205,8 +208,8 @@ public sealed class FoundationTerminalDrawerTests
                 Assert.True(File.Exists(Path.Combine(sharedDir, "sdk-manifest.json")));
 
                 using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(sharedDir, "sdk-manifest.json")));
-                Assert.Equal("0.5.6", doc.RootElement.GetProperty("version").GetString());
-                Assert.Equal("0.5.6", doc.RootElement.GetProperty("uiVersion").GetString());
+                Assert.Equal("0.6.0", doc.RootElement.GetProperty("version").GetString());
+                Assert.Equal("0.6.0", doc.RootElement.GetProperty("uiVersion").GetString());
             }
 
             Assert.True(File.Exists(Path.Combine(tempConsumer, "Dev", "lib", "Foundation.UI.dll")));

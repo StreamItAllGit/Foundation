@@ -1,4 +1,4 @@
-# Foundation (`v0.5.6`) — Consumer User Guide & Integration Recipes
+# Foundation (`v0.6.0`) — Consumer User Guide & Integration Recipes
 
 > **Goal:** Copy-paste integration recipes for consuming `Foundation` across C#, React/TypeScript, Vanilla Web, Python, and Stage 2 external 4-drive sandboxes without re-reading SDK source files.
 > **Full API Dictionary:** [Dev/docs/INTERFACES.md](INTERFACES.md) · **Operations Runbook:** [Dev/docs/OPERATIONS.md](OPERATIONS.md) · **Stage 2 E2E Ledger:** [Dev/docs/OPERATIONS.E2ECoverage.md](OPERATIONS.E2ECoverage.md)
@@ -26,8 +26,8 @@ python Dev\tools\build_release_universal.py path\to\Releases\Latest --regen-sums
 # 8-file Dual Online + Offline + Portable release bundle
 python Dev\tools\build_release_universal.py path\to\Releases\Latest --regen-sums --allow-dual-installer
 
-# Stage Foundation-v0.5.6.zip from SDK snapshot & atomically write SHA256SUMS.txt
-python Dev\tools\build_release_universal.py Releases\Latest --stage-sdk-zip path\to\SharedLibs\Foundation\v0.5.6 --version 0.5.6 --allow-sdk-zip
+# Stage Foundation-v0.6.0.zip from SDK snapshot & atomically write SHA256SUMS.txt
+python Dev\tools\build_release_universal.py Releases\Latest --stage-sdk-zip path\to\SharedLibs\Foundation\v0.6.0 --version 0.6.0 --allow-sdk-zip
 ```
 
 ---
@@ -96,10 +96,10 @@ if (updateManifest is not null)
 
 ---
 
-## 3. NativeAOT Win32, Ownership-Guarded & Dual Online/Offline Installer (`Foundation.Installer v0.5.6`)
+## 3. NativeAOT Win32, Ownership-Guarded & Dual Online/Offline Installer (`Foundation.Installer v0.6.0`)
 
 ### 3.1 Tier 1 — Zero-Boilerplate `StandardInstallerHost`, NativeAOT Win32 UI, Slim Uninstaller & `installer.manifest.json`
-`Foundation.Installer` (`v0.5.6`) targets pure Win32 P/Invoke (`IsAotCompatible=true`, `FoundationInstallerJsonContext`, zero `System.Windows.Forms` / `System.Drawing` dependencies). Publishing an Online Setup stub with `-p:PublishAot=true -p:OptimizationPreference=Size -p:StripSymbols=true -p:InvariantGlobalization=true` produces a standalone `win-x64` binary (~7 MB uncompressed, zero `.NET` runtime prerequisites).
+`Foundation.Installer` (`v0.6.0`) targets pure Win32 P/Invoke (`IsAotCompatible=true`, `FoundationInstallerJsonContext`, zero `System.Windows.Forms` / `System.Drawing` dependencies). Publishing an Online Setup stub with `-p:PublishAot=true -p:OptimizationPreference=Size -p:StripSymbols=true -p:InvariantGlobalization=true` produces a standalone `win-x64` binary (~7–7.6 MB uncompressed, zero `.NET` runtime prerequisites).
 
 Add a ~15-line `Dev\Installer\Program.cs` referencing `Foundation.Installer.dll`, embedding `payload.zip` as `<ProductName>.Installer.Embedded.payload.zip` (plus optional slim `<ProductName>.Installer.Embedded.uninstaller.exe.gz` or `.uninstaller.exe` so Offline Setup does not copy the entire `payload.zip` into `app\<ProductName>-Uninstall.exe`), or configuring `"installerDeliveryKind": "onlineSetup"` with `"payloadDownloadUrl"`, `"payloadFallbackUrls"`, `"betaPin"`, and `"payloadAssets"`. `StandardInstallerHost` automatically merges `installer.manifest.json`, collapses the `"Profile:"` header and radio group cleanly when `_supportedProfiles.Count <= 1` (`ShortcutsCheckBox.Top == 34`), guards `ResolveShortcutDirectories` against stray Start Menu files (auto-removing 0-byte stray files or falling back to `Programs\`), avoids doubling `ProductName` on versioned `umbrellaSubpath` leaves (`vX.Y.Z*`), and uses self-healing `HKCU\Software\StreamItAll\LastInstallBaseDir` suggestions for fresh installs:
 
@@ -170,18 +170,42 @@ Configure `InstallerThemeOptions` (`AllowAutoStart`, `AllowLegacyMigration`, `Av
 
 ---
 
-## 4. Clean-Root Launcher, Server, Retro, Sidecars & `Foundation.Automation` (`v0.5.6`)
+## 4. Clean-Root Launcher, Self-Updater, Tray Daemon, Server, Retro, Sidecars & `Foundation.Automation` (`v0.6.0`)
 
-- **`Foundation.Launcher` (Built-in + Extensible via `RootLauncherOptions`):** Built-in sync flags (`--diagnose`, `--doctor`, `--verify`, `--verify-module`, `--wait`, `--open`), value/path options (`--programs-dir`, `--save-dir`, `--preload-media`, `--backend`, `--automation-port`, `--automation-token`), and non-swallowing optional flags (`--suite-tab`, `--window`, `--browser`) work out of the box; pass `RootLauncherOptions` to append app-specific flags:
+- **`Foundation.Launcher` (Extensible `RootLauncherOptions` & Zero-NuGet `LauncherSelfUpdater`):** Built-in sync flags (`--diagnose`, `--doctor`, `--verify`, `--verify-module`, `--wait`, `--open`), value/path options (`--programs-dir`, `--save-dir`, `--preload-media`, `--backend`, `--automation-port`, `--automation-token`), and non-swallowing optional flags (`--suite-tab`, `--window`, `--browser`) work out of the box; pass `RootLauncherOptions` to append app-specific flags or attach `UpdateOptions`. Use `LauncherSelfUpdater.CheckForUpdateAsync` / `StageVerifiedUpdateAsync` (or `RootLauncherHost.CheckForUpdateAsync`) for HTTPS/SSRF/DNS-guarded GitHub Releases + `SHA256SUMS.txt` checks, pooled SHA-256 verification, optional `WinVerifyTrust` Authenticode validation, and `staged-update.handoff.json` staging (refusing live `Programs\` directories):
   ```csharp
   using Foundation.Launcher;
 
+  var updateOpts = new LauncherUpdateOptions
+  {
+      ProductName = "MyApp",
+      CurrentVersion = "0.1.0",
+      ReleaseFeedUrl = "https://api.github.com/repos/Example/MyApp/releases",
+      StagingDirectory = Path.Combine(env.DataDirectory, "updates"),
+      PreferredAssetSuffix = "-Setup.exe",
+      RequireExpectedSha256 = true
+  };
   var launcherOpts = new RootLauncherOptions(
       ExtraSyncWaitFlags: new[] { "--export-manifest" },
       ExtraValueOptions: new[] { "--profile-id" },
-      ExtraPathValueOptions: new[] { "--rom-dir" });
+      ExtraPathValueOptions: new[] { "--rom-dir" },
+      UpdateOptions: updateOpts);
 
+  LauncherUpdateCheckResult check = await RootLauncherHost.CheckForUpdateAsync(updateOpts);
+  if (check.IsUpdateAvailable)
+  {
+      LauncherStagedUpdateResult staged = await LauncherSelfUpdater.StageVerifiedUpdateAsync(check, updateOpts);
+  }
   return RootLauncherHost.Run(@"app\MyApp.exe", "My App", args, launcherOpts);
+  ```
+- **`Foundation.UI.Desktop.TrayDaemonHost` (Shared Single-Instance Tray Daemon):** Replaces per-app tray boilerplate with `PidSafeLockfile` zombie-lock cleanup, 63-char tooltip clamping, busy-badge `DestroyIcon` HICON disposal, heartbeat refreshes, and guaranteed `ProcessExit`/`CancelKeyPress` teardown (`HeadlessTrayIconAdapter` for non-interactive tests, `WinFormsTrayIconAdapter` on desktop):
+  ```csharp
+  using Foundation.UI.Desktop;
+
+  using var tray = new TrayDaemonHost(
+      new TrayDaemonOptions { AppId = "myapp", DisplayName = "My App Daemon", LockFilePath = Path.Combine(env.DataDirectory, "tray.lock") },
+      initialMenuItems: new[] { new TrayMenuItemDescriptor("quit", "Quit", () => Environment.Exit(0)) });
+  if (tray.Start()) { tray.SetBusy(true); }
   ```
 - **`Foundation.Server` (`net8.0`):** `TieredAuthEngine.LoadOrCreateSigningKey(env.DataDirectory)`, `FoundationTieredAuthMiddleware`, and `SisterAppStandardEndpoints.MapSuiteManifestEndpoints(...)`.
 - **`Foundation.Retro` + `Foundation.Sidecars`:** `ConsoleSystemCatalog.ResolvePlatformId`, `DatTitleNormalizer.ParseFilename`, `SinglePassStreamHasher.HashFileSinglePassAsync`, `HashSidecarService`, `HkLockSentinel.TryAcquireDirectoryHkLock`.
@@ -202,7 +226,7 @@ Configure `InstallerThemeOptions` (`AllowAutoStart`, `AllowLegacyMigration`, `Av
 
 ---
 
-## 5. React `@foundation/ui` (`v0.5.6`) & Vanilla Web Integration
+## 5. React `@foundation/ui` (`v0.6.0`) & Vanilla Web Integration
 
 ```tsx
 import { GlobalTerminalDrawer, UniversalDataTable, SchemaSettingsRenderer, ModalDialog, StyledTooltip } from "@foundation/ui";
@@ -216,7 +240,7 @@ For Vanilla JS / FastAPI / Razor hosts, include `foundation-tokens.css`, `founda
 
 ---
 
-## 6. Python `foundation_core` (`v0.5.6`, Pure Stdlib) Quickstart
+## 6. Python `foundation_core` (`v0.6.0`, Pure Stdlib) Quickstart
 
 ### 6.1 Subcommand-Safe CLI Flags & `GranularSettingsStore`
 `foundation_core` (`dependencies = []`) defaults `build_standard_cli_parser(..., add_help=False)` and `parse_standard_cli_flags(..., add_help=False, default_config_relative=Path("config") / "settings.json")` so downstream subcommands receive `--help` through `cli.extra_args` and `--config` points to `<data_dir>/config/settings.json` (pass `add_help=True` to opt back into top-level help interception). `ThreeFileSettingsStore` remains preserved alongside `GranularSettingsStore` + `SettingsLoadResult`:
@@ -233,8 +257,8 @@ from foundation_core import (
 )
 
 # 1. Standard CLI flags + downstream subcommand --help passthrough via extra_args
-cli = parse_standard_cli_flags(app_name="my_py_app", app_version="0.5.6")
-parent = build_standard_cli_parser(app_name="my_py_app", app_version="0.5.6")
+cli = parse_standard_cli_flags(app_name="my_py_app", app_version="0.6.0")
+parent = build_standard_cli_parser(app_name="my_py_app", app_version="0.6.0")
 subparser = argparse.ArgumentParser(parents=[parent], add_help=True)
 _, _ = subparser.parse_known_args(cli.extra_args)
 
@@ -337,8 +361,41 @@ sidecar_path = write_hash_sidecar_atomic(
 doc = read_hash_sidecar(sidecar_path)
 write_archive_hashes_json_atomic(rom_dir, {"game.sfc": digest})
 
-with DirectoryHkLock(rom_dir, app_id="my_py_app", version="0.5.6"):
+with DirectoryHkLock(rom_dir, app_id="my_py_app", version="0.6.0"):
     crc_hex = compute_crc32_hex(rom_dir / "game.sfc")
+```
+
+### 6.4 `foundation_core.tray_daemon`, `server` & `server_sse` (`v0.6.0`)
+```python
+from foundation_core import (
+    BoundedSseLogBroker,
+    FoundationCompanionHttpServer,
+    HeadlessTrayBackend,
+    TieredAuthConfig,
+    TieredAuthEngine,
+    TrayDaemonHost,
+    TrayDaemonOptions,
+    TrayMenuItem,
+)
+
+# 1. Shared Python TrayDaemonHost (PidSentinelLock orphan break + 63-char clamp + atexit/signal teardown)
+tray_opts = TrayDaemonOptions(app_id="my_py_app", display_name="My App", lock_file_path=cli.data_dir / "tray.lock")
+with TrayDaemonHost(tray_opts, backend=HeadlessTrayBackend(), menu_items=[TrayMenuItem("ping", "Ping")]) as tray:
+    tray.set_busy(True)
+
+# 2. Pure-stdlib TieredAuthEngine + bounded SSE log-tailing HTTP server
+hmac_secret = TieredAuthEngine.load_or_create_signing_key(cli.data_dir)
+pw_hash, pw_salt = TieredAuthEngine.hash_password("operator-pass")
+broker = BoundedSseLogBroker(recent_lines_provider=logs.recent_lines, max_clients=16, max_queue_size=256)
+with FoundationCompanionHttpServer(
+    app_id="my_py_app",
+    app_version="0.6.0",
+    auth_config=TieredAuthConfig(admin_password_hash=pw_hash, admin_password_salt=pw_salt),
+    hmac_secret=hmac_secret,
+    suite_manifest_factory=lambda: {"appId": "my_py_app", "version": "0.6.0"},
+    log_broker=broker,
+) as srv:
+    broker.publish("Ready on 127.0.0.1")  # Serves /api/v1/health, suite manifest, /api/v1/auth/status, 401-gated /api/v1/logs/stream
 ```
 
 ---
@@ -378,4 +435,4 @@ Stop-ExeboxDesktopStream -StreamHandle $stream
 
 ## 8. Public Documentation Site (`.github/workflows/pages.yml`)
 
-When the repository is public (`github.event.repository.visibility == 'public'`), [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) renders root Markdown docs and `Dev/docs/*.md` (excluding `plans/`, `reports/`, `tests/`, `archive/`, and `AGENTS.md`) into clean dark/light static HTML with `.nojekyll`, `404.html`, `robots.txt`, and `sitemap.xml` at [https://streamitallgit.github.io/Foundation/](https://streamitallgit.github.io/Foundation/).
+When the repository is public (`github.event.repository.visibility == 'public'`), [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) runs sequential `build` -> `deploy` jobs (`needs: build`, `cancel-in-progress: false`) to render root Markdown docs and `Dev/docs/*.md` (excluding `plans/`, `reports/`, `tests/`, `archive/`, and `AGENTS.md`) into clean dark/light static HTML with `.nojekyll`, `404.html`, `robots.txt`, and `sitemap.xml` at [https://streamitallgit.github.io/Foundation/](https://streamitallgit.github.io/Foundation/).

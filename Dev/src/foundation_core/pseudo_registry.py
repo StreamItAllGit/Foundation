@@ -21,11 +21,18 @@ from typing import Any, Iterator
 from .locks import PidSentinelLock, get_process_state, parse_iso_utc, utc_iso_ms
 from .sandbox_seam import SandboxResolution, resolve_sandbox_environment
 
+if os.name == "nt":
+    import msvcrt as _msvcrt
+else:
+    import fcntl as _fcntl
+
 REGISTRY_HIVE_SCHEMA_URI: str = "https://schemas.local/registry-hive.v1.json"
 REGISTRY_HIVE_SCHEMA_VERSION: int = 1
 _SPLIT_SEP_RE = re.compile(r"[\\/]+")
 _INPROC_GUARD = threading.Lock()
 _INPROC_LOCKS: dict[Path, threading.Lock] = {}
+_HOST_NAME: str = socket.gethostname()
+_SELF_STATE_CACHE: tuple[int, str] | None = None
 
 class PlatformRegistryHive(StrEnum):
     CURRENT_USER, LOCAL_MACHINE, CLASSES_ROOT = "HKCU", "HKLM", "HKCR"
@@ -60,12 +67,21 @@ def _encode_value(value: Any, kind: str | PlatformRegistryValueKind | None) -> t
 
 def _os_lock_op(fd: int, lock: bool) -> None:
     if os.name == "nt":
-        import msvcrt
         os.lseek(fd, 0x40000000, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_NBLCK if lock else msvcrt.LK_UNLCK, 1)
+        _msvcrt.locking(fd, _msvcrt.LK_NBLCK if lock else _msvcrt.LK_UNLCK, 1)
         return
-    import fcntl
-    fcntl.flock(fd, (fcntl.LOCK_EX | fcntl.LOCK_NB) if lock else fcntl.LOCK_UN)
+    _fcntl.flock(fd, (_fcntl.LOCK_EX | _fcntl.LOCK_NB) if lock else _fcntl.LOCK_UN)
+
+def _self_proc_start_iso() -> str:
+    global _SELF_STATE_CACHE
+    pid = os.getpid()
+    cached = _SELF_STATE_CACHE
+    if cached is not None and cached[0] == pid:
+        return cached[1]
+    _, p_start = _get_process_state(pid)
+    iso = _utc_iso_ms(p_start)
+    _SELF_STATE_CACHE = (pid, iso)
+    return iso
 
 def _is_lock_held_by_other(lock_path: Path) -> bool:
     held, env = PidSentinelLock.inspect_lock(lock_path)
@@ -79,6 +95,9 @@ class JsonHivePlatformRegistry:
         self.sandbox_root = Path(os.path.abspath(str(sandbox_root))) if sandbox_root is not None else (self.hive_path.parent.parent if self.hive_path.parent.name.lower() == "registry" else self.hive_path.parent)
         self.lock_path = Path(os.path.abspath(str(lock_path))) if lock_path is not None else (self.sandbox_root / "locks" / "registry.hive.lock")
         self.app_id, self.lock_timeout_seconds = app_id, max(0.5, lock_timeout_seconds)
+        self._inproc_key = Path(os.path.normcase(os.path.realpath(str(self.lock_path))))
+        self._bak_path = self.hive_path.with_name(f"{self.hive_path.name}.bak")
+        self._tmp_prefix = f"{self.hive_path.name}.{os.getpid()}."
 
     @classmethod
     def from_sandbox(cls, resolution: SandboxResolution | None = None, app_id: str = "foundation_core") -> JsonHivePlatformRegistry:
@@ -90,13 +109,16 @@ class JsonHivePlatformRegistry:
     @contextmanager
     def _acquire_lock(self, operation: str) -> Iterator[None]:
         with _INPROC_GUARD:
-            proc_lock = _INPROC_LOCKS.setdefault(Path(os.path.normcase(os.path.realpath(str(self.lock_path)))), threading.Lock())
+            proc_lock = _INPROC_LOCKS.setdefault(self._inproc_key, threading.Lock())
         if not proc_lock.acquire(timeout=self.lock_timeout_seconds):
             raise TimeoutError(f"Timed out waiting for in-process lock '{self.lock_path}'.")
         fh: Any = None
         try:
-            deadline, backoff = time.monotonic() + self.lock_timeout_seconds, 0.015
-            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+            deadline, backoff = time.monotonic() + self.lock_timeout_seconds, 0.002
+            if not self.lock_path.parent.is_dir():
+                self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+            pid = os.getpid()
+            p_start_iso = _self_proc_start_iso()
             while True:
                 if not _is_lock_held_by_other(self.lock_path):
                     cand: Any = None
@@ -105,14 +127,14 @@ class JsonHivePlatformRegistry:
                         cand = os.fdopen(os.open(str(self.lock_path), os.O_RDWR | os.O_CREAT, 0o666), "r+b", buffering=0)
                         _os_lock_op(cand.fileno(), True)
                         locked = True
-                        if _is_lock_held_by_other(self.lock_path):
+                        if os.fstat(cand.fileno()).st_size > 0 and _is_lock_held_by_other(self.lock_path):
                             raise BlockingIOError("Active external holder.")
-                        now, (_, p_start) = datetime.now(timezone.utc), _get_process_state(os.getpid())
-                        env = {"$schema": PidSentinelLock.SCHEMA_URI, "schemaVersion": 1, "lockType": "directory-mutation", "appId": self.app_id, "version": "0.5.5", "pid": os.getpid(), "processStartTimeUtc": _utc_iso_ms(p_start), "hostName": socket.gethostname(), "operation": operation, "targetPath": str(self.hive_path.parent), "acquiredAtUtc": _utc_iso_ms(now), "heartbeatAtUtc": _utc_iso_ms(now), "expiresAtUtc": _utc_iso_ms(now + timedelta(minutes=15))}
+                        now = datetime.now(timezone.utc)
+                        now_iso = _utc_iso_ms(now)
+                        env = {"$schema": PidSentinelLock.SCHEMA_URI, "schemaVersion": 1, "lockType": "directory-mutation", "appId": self.app_id, "version": "0.6.0", "pid": pid, "processStartTimeUtc": p_start_iso, "hostName": _HOST_NAME, "operation": operation, "targetPath": str(self.hive_path.parent), "acquiredAtUtc": now_iso, "heartbeatAtUtc": now_iso, "expiresAtUtc": _utc_iso_ms(now + timedelta(minutes=15))}
                         cand.seek(0)
-                        cand.truncate(0)
                         cand.write((json.dumps(env, indent=2) + "\n").encode("utf-8"))
-                        os.fsync(cand.fileno())
+                        cand.truncate()
                         fh = cand
                         break
                     except OSError:
@@ -124,8 +146,8 @@ class JsonHivePlatformRegistry:
                                 cand.close()
                 if (rem := deadline - time.monotonic()) <= 0:
                     raise TimeoutError(f"Timed out acquiring '{self.lock_path}'.")
-                time.sleep(min(backoff, max(0.005, rem)) + ((time.monotonic_ns() % 7) * 0.001))
-                backoff = min(0.25, backoff * 1.6)
+                time.sleep(min(backoff, max(0.001, rem)) + ((time.monotonic_ns() % 5) * 0.0005))
+                backoff = min(0.15, backoff * 1.5)
             yield
         finally:
             if fh is not None:
@@ -138,29 +160,36 @@ class JsonHivePlatformRegistry:
                     self.lock_path.unlink(missing_ok=True)
             proc_lock.release()
 
-    def _normalize_doc(self, raw: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _normalize_doc(self, raw: dict[str, Any] | None = None, *, copy_hives: bool = True) -> dict[str, Any]:
         src = raw or {}
-        hives = {h: (dict(v) if isinstance((v := src["registryHives"].get(h)), dict) else {}) for h in ("HKCU", "HKLM", "HKCR")} if isinstance(src.get("registryHives"), dict) else {"HKCU": {}, "HKLM": {}, "HKCR": {}}
+        raw_hives = src.get("registryHives")
+        if isinstance(raw_hives, dict):
+            hives = {h: ((dict(v) if copy_hives else v) if isinstance((v := raw_hives.get(h)), dict) else {}) for h in ("HKCU", "HKLM", "HKCR")}
+        else:
+            hives = {"HKCU": {}, "HKLM": {}, "HKCR": {}}
         return {"$schema": str(src.get("$schema") or REGISTRY_HIVE_SCHEMA_URI), "schemaVersion": int(src.get("schemaVersion") or REGISTRY_HIVE_SCHEMA_VERSION), "sandboxRoot": str(src.get("sandboxRoot") or self.sandbox_root), "updatedAtUtc": str(src.get("updatedAtUtc") or _utc_iso_ms()), "registryHives": hives}
 
-    def _read_doc_unlocked(self) -> dict[str, Any]:
-        for cand in (self.hive_path, self.hive_path.with_name(f"{self.hive_path.name}.bak")):
+    def _read_doc_unlocked(self, *, copy_hives: bool = True) -> dict[str, Any]:
+        for cand in (self.hive_path, self._bak_path):
             with suppress(OSError, json.JSONDecodeError, ValueError):
-                if isinstance((parsed := json.loads(cand.read_text(encoding="utf-8"))), dict) and isinstance(parsed.get("registryHives"), dict):
-                    return self._normalize_doc(parsed)
+                with cand.open("rb") as fh:
+                    parsed = json.load(fh)
+                if isinstance(parsed, dict) and isinstance(parsed.get("registryHives"), dict):
+                    return self._normalize_doc(parsed, copy_hives=copy_hives)
         return self._normalize_doc()
 
     def _write_doc_unlocked(self, doc: dict[str, Any]) -> Path:
-        self.hive_path.parent.mkdir(parents=True, exist_ok=True)
-        normalized = self._normalize_doc(doc) | {"sandboxRoot": str(self.sandbox_root), "updatedAtUtc": _utc_iso_ms()}
-        tmp_path = self.hive_path.with_name(f"{self.hive_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        if not self.hive_path.parent.is_dir():
+            self.hive_path.parent.mkdir(parents=True, exist_ok=True)
+        normalized = self._normalize_doc(doc, copy_hives=False) | {"sandboxRoot": str(self.sandbox_root), "updatedAtUtc": _utc_iso_ms()}
+        tmp_path = self.hive_path.with_name(f"{self._tmp_prefix}{threading.get_ident()}.tmp")
         try:
             with tmp_path.open("w", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(normalized, indent=2) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             if self.hive_path.exists():
-                shutil.copy2(self.hive_path, self.hive_path.with_name(f"{self.hive_path.name}.bak"))
+                shutil.copyfile(self.hive_path, self._bak_path)
             os.replace(tmp_path, self.hive_path)
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -168,11 +197,18 @@ class JsonHivePlatformRegistry:
 
     @staticmethod
     def _ci_key(mapping: dict[str, Any], target: str) -> str | None:
-        return next((k for k in mapping if k.lower() == target.lower()), None)
+        if target in mapping:
+            return target
+        low = target.lower()
+        for k in mapping:
+            if k.lower() == low:
+                return k
+        return None
 
     def _read_hive(self, hive: str | PlatformRegistryHive, subkey: str) -> tuple[str, dict[str, Any]]:
         hive_name, norm_sub = _normalize_target(hive, subkey)
-        return norm_sub, self.load_document()["registryHives"][hive_name]
+        with self._acquire_lock("registry-read"):
+            return norm_sub, self._read_doc_unlocked(copy_hives=False)["registryHives"][hive_name]
 
     @contextmanager
     def _edit_hive(self, op: str, hive: str | PlatformRegistryHive, subkey: str) -> Iterator[tuple[str, dict[str, Any], list[bool]]]:

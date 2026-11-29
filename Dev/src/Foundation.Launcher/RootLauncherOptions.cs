@@ -10,7 +10,8 @@ namespace Foundation.Launcher;
 public sealed record RootLauncherOptions(
     IReadOnlyCollection<string>? ExtraSyncWaitFlags = null,
     IReadOnlyCollection<string>? ExtraValueOptions = null,
-    IReadOnlyCollection<string>? ExtraPathValueOptions = null)
+    IReadOnlyCollection<string>? ExtraPathValueOptions = null,
+    LauncherUpdateOptions? UpdateOptions = null)
 {
     public static RootLauncherOptions Default { get; } = new();
 }

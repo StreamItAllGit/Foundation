@@ -1,6 +1,6 @@
-# Foundation (`v0.5.6` — Beta) — Strategic Roadmap
+# Foundation (`v0.6.0` — Beta) — Strategic Roadmap
 
-> **Active Version:** `v0.5.6` (`Beta` — Pre-1.0 unified SemVer across all 8 C# assemblies, `@foundation/ui v0.5.6`, and `foundation_core v0.5.6`; `v0.6.0` active next until `v1.0.0` Going Gold)
+> **Active Version:** `v0.6.0` (`Beta` — Pre-1.0 unified SemVer across all 8 C# assemblies, `@foundation/ui v0.6.0`, and `foundation_core v0.6.0`; `v0.7.0` active next until `v1.0.0` Going Gold)
 > **Pinned Binary Hub:** Published local SDK snapshot (`SharedLibs/Foundation/Latest/`)
 
 ---
@@ -11,36 +11,25 @@ Graduate **Foundation (`v1.0.0`)** as the unified, ABI-frozen C#, React/TypeScri
 
 ---
 
-## 2. Active In-Dev Milestone: `v0.6.0` — Shared Tray Daemon Host, Python Server/SSE Parity & Self-Update Check
+## 2. Active In-Dev Milestone: `v0.7.0` — Shared Job Queue, Doctor/Backup & NativeAOT-Compatible Core Subset
 
-- **Cornerstone Theme:** Unify daemon tray lifecycles across desktop background services, Python web/SSE auth, and launcher update checks.
-- **Deliverables:**
-  - `TrayDaemonHost` (`Foundation.UI` + `foundation_core`): shared tray icon, menu builder, and `PidSafeLockfile` zombie-handle cleanup.
-  - `foundation_core.server`: Python parity for `TieredAuthEngine`, `suite.manifest.json` v2 endpoints, and bounded SSE log-tailing for companion web services.
-  - `Foundation.Launcher` self-update check: GitHub Release check + SHA-256/signature verification + staged handoff (never auto-overwriting installed production binaries).
-- **Schema & Verification:** Register `latestVersion`, `releaseUrl`, and `isUpdateAvailable` schema keys; verify clean tray handle teardown on kill/restart, `401`/disconnect SSE tests, and tampered-hash rejection.
-
----
-
-## 3. Upcoming Horizons (`v0.7.0` -> `v1.0.0` Going Gold)
-
-```
-v0.5.6 (Beta) --> v0.6.0 (TrayDaemonHost + Python foundation_core.server + Self-Update)
-                    |
-                    v
-                  v0.7.0 (JobQueue/Scheduler + Doctor/Backup + NativeAOT Core Subset)
-                    |
-                    v
-                  v1.0.0 (Going Gold: Local NuGet/PyPI Feeds, Full pytest Parity & ABI Freeze)
-```
-
-### `v0.7.0` — Shared Job Queue, Doctor/Backup & NativeAOT-Compatible Core Subset
 - **Cornerstone Theme:** Unify background job/cron scheduling and SQLite Doctor/Backup across companion apps, and make `Foundation.Core` + `Foundation.Automation` usable in `.NET` NativeAOT and game-engine targets.
 - **Deliverables:**
   - `JobQueue`, `IntervalCronScheduler`, and `@foundation/ui` job queue drawer for companion desktop and web services.
   - `SystemDoctorAndBackupService`: SQLite integrity check, `VACUUM INTO`, and `10`-snapshot config rotation.
   - Full `<IsAotCompatible>true</IsAotCompatible>` reflection-free `Foundation.Core` & `Foundation.Automation` subset (separating reflection-heavy `HybridModuleLoader`).
 - **Schema & Verification:** Register `cronExpression`, `jobType`, `maxRetries`, `backupPath`, `isIntegrityCheckPassed`, and `retentionCount` schema keys; verify `dotnet publish -p:PublishAot=true` with `0` `IL2026`/`IL3050` warnings.
+
+---
+
+## 3. Upcoming Horizons (`v0.7.0` -> `v1.0.0` Going Gold)
+
+```
+v0.6.0 (Beta) --> v0.7.0 (JobQueue/Scheduler + Doctor/Backup + NativeAOT Core Subset)
+                    |
+                    v
+                  v1.0.0 (Going Gold: Local NuGet/PyPI Feeds, Full pytest Parity & ABI Freeze)
+```
 
 ### `v1.0.0` — Going Gold: Local NuGet/PyPI Feeds, Full `pytest` Parity & ABI Freeze
 - **Cornerstone Theme:** Graduate `Foundation` from `0.x` to production-locked `v1.0.0` across C#, Python, and TypeScript.
@@ -116,6 +105,12 @@ v0.5.6 (Beta) --> v0.6.0 (TrayDaemonHost + Python foundation_core.server + Self-
 - **NativeAOT Win32 `Foundation.Installer` & Ergonomics:** Replaced WinForms with pure Win32 P/Invoke UI (`IsAotCompatible=true`, `FoundationInstallerJsonContext`, `Win32Native`, `Win32FolderPicker`, `~7.04 MB` standalone binary with zero `.NET` runtime dependency), extracted slim embedded `.uninstaller.exe.gz` resources, guarded Start Menu file collisions, collapsed single-profile radio rows (`Top == 34`), and added `payloadFallbackUrls` + `betaPin` + single-wrapper unwrapping (`InstallerEngine.OnlinePayload.Extraction.cs`).
 - **Core & Python Parity (`Foundation.Core`, `foundation_core`):** Added `FoundationCoreJsonContext`, GitHub-first + R2-fallback `ReleaseUpdaterClient`, lock-free DB-recreation-safe `SqliteWalPool` WAL init + `ResetJournalModeCache()` (superseding PR #1), pure-stdlib `foundation_core.secrets` (`DpapiSecretStore` wire-compatible with C#) and `foundation_core.sidecars` (`HashFilePlacement`, `compute_crc32_hex`, `compute_file_hashes`, `.hash` v1, `.archive_hashes.json`, `.hklock`), plus WebSocket Test Viewer Hub streaming (`http://127.0.0.1:5005`) and `README.md` SEO/onboarding examples.
 - **Verification & Compliance:** `63/63` C# Release tests (`0` warnings), `29/29` Python `unittest` (`0` warnings), zero critical/high static findings, NativeAOT PE dependency + visual PNG verification, and `run_sandbox_e2e.py --no-subst` (`12/12`, `hostDiffCount=0`).
+
+### `v0.6.0` — Shared `TrayDaemonHost`, Python `foundation_core.server`/SSE Parity, `Foundation.Launcher` Self-Updater & Contention/PY-003 Fixes *(2026-11-29)*
+- **Shared `TrayDaemonHost` (`Foundation.UI` + `foundation_core.tray_daemon`):** Unified single-instance tray daemons with `PidSafeLockfile` / `PidSentinelLock` zombie-lock cleanup, 63-char Win32 tooltip clamping, busy-badge `DestroyIcon` HICON cleanup before adapter disposal, periodic heartbeat refreshes, and guaranteed `ProcessExit`/`CancelKeyPress`/`atexit`/signal teardown.
+- **Python Companion Auth & Bounded SSE (`foundation_core.server` & `server_sse`):** Added pure-stdlib `TieredAuthEngine` (C#-wire-compatible PBKDF2-SHA256 & HMAC session cookies), `load_or_build_suite_manifest`, `BoundedSseLogBroker`, and `FoundationCompanionHttpServer` serving `/api/v1/health`, `/api/v1/suite/manifest`, `/api/suite/manifest`, `/suite.manifest.json`, `/api/v1/auth/status`, and `401`-gated SSE `/api/v1/logs/stream` with ring replay, coalesced burst flush, and disconnect cleanup.
+- **Zero-NuGet `Foundation.Launcher` Self-Updater & Lock/CI Hardening:** Added `LauncherUpdaterContracts.cs` (w/ AOT `LauncherUpdaterJsonContext`), `LauncherUpdateSecurity.cs` (HTTPS/SSRF/DNS/disk/live-`Programs\`/`WinVerifyTrust`), `LauncherSelfUpdater.cs` (ping-pong `64 KB` `ArrayPool<byte>` SHA-256, `.part` auto-delete, `staged-update.handoff.json`), `RootLauncherOptions.UpdateOptions`, and `RootLauncherHost.CheckForUpdateAsync`; hardened `PidSafeLockfile` (`Dispose()` retry + 0-byte truncation fallback, `FileShare.ReadWrite | FileShare.Delete` reads, cached start time) + `pseudo_registry.py` (`"0.6.0"` envelope, shared-read unlock/backoff); eliminated all `5` `PY-003` hits in `Dev\tools\`; split `.github\workflows\pages.yml` into `build` -> `deploy` jobs.
+- **Verification & Compliance:** `66/66` C# Release & Debug `/warnaserror` (`0` warnings), `32/32` Python `unittest` (`0` warnings), static scan (`P0=0, P1=0, P3=0, PY-003=0`), NativeAOT `AotSmoke.exe` (`7.63 MB`, `0` .NET runtime PE imports), `12/12` `run_sandbox_e2e.py --no-subst` (`hostDiffCount=0`), live Tray/SSE/Updater checks, and measured throughput gains (`-99.4%` tray toggle, `-87.3%` SSE 500 lines, `-44.0%` auth, `-35.8%` registry rw).
 
 ---
 
