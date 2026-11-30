@@ -4,9 +4,9 @@
 
 | Version | Supported | Security Boundary Notes |
 | :--- | :--- | :--- |
-| `0.5.x` | Yes | Active mainline (`Foundation.Core`, `Foundation.Automation`, `Foundation.Installer`, `Foundation.Server`, `foundation_core`) |
-| `0.4.x` | Security fixes only | Prior minor release |
-| `< 0.4.0` | No | Upgrade to `v0.5.0+` |
+| `0.6.x` | Yes | Active mainline (`Foundation.Core`, `Foundation.Automation`, `Foundation.Installer`, `Foundation.Server`, `foundation_core`) |
+| `0.5.x` | Security fixes only | Prior minor release |
+| `< 0.5.0` | No | Upgrade to `v0.6.0+` |
 
 ## Built-In Security & Containment Invariants
 
@@ -28,5 +28,5 @@
 Please **do not** open a public GitHub issue for suspected security vulnerabilities.
 
 1. Report privately via GitHub **Security Advisories** (`Report a vulnerability` on the repository Security tab) or direct private maintainer contact.
-2. Include the affected assembly/module (`Foundation.*` or `foundation_core`), version (`v0.5.x`), reproduction steps, and expected vs. actual behavior.
+2. Include the affected assembly/module (`Foundation.*` or `foundation_core`), version (`v0.6.x`), reproduction steps, and expected vs. actual behavior.
 3. Maintainers acknowledge reports within **72 hours** and target coordinated remediation before public disclosure.
