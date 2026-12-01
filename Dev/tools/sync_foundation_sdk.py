@@ -1,5 +1,5 @@
 # @module: Foundation.Tools.SyncFoundationSdk
-# @purpose: Publishes complete Foundation SDK snapshots (.dll, .xml, WebAssets, foundation_core, tools, LICENSE, sdk-manifest.json) to SharedLibs/Foundation/vX.Y.Z, SharedLibs/Foundation/Latest, and Builds/vX.Y.Z, and syncs consumer projects (--sync-consumer).
+# @purpose: Publishes complete Foundation SDK snapshots (.dll, .xml, WebAssets, foundation_core, tools, LICENSE, sdk-manifest.json) to _SharedLibs/Foundation/vX.Y.Z, _SharedLibs/Foundation/Latest, and Packages/Foundation-vX.Y.Z.zip, and syncs consumer projects (--sync-consumer).
 # @depends-on: argparse, datetime, hashlib, json, os, pathlib, shutil
 # @exports: publish_sdk, sync_consumer, purge_stale_pdbs, stage_clean_release_bundle, main
 
@@ -24,7 +24,7 @@ FOUNDATION_ROOT = Path(__file__).resolve().parents[2]
 DEV_ROOT = FOUNDATION_ROOT / "Dev"
 SHARED_LIBS_ROOT = Path(
     os.environ.get("FOUNDATION_SHARED_LIBS_ROOT")
-    or (FOUNDATION_ROOT.parent.parent / "SharedLibs" / "Foundation")
+    or (FOUNDATION_ROOT.parent.parent / "_SharedLibs" / "Foundation")
 )
 
 
@@ -142,11 +142,11 @@ def _handle_remove_readonly(func, path, exc_info):
 
 
 def stage_clean_release_bundle(version: str = "0.6.0", sdk_dir: Path | None = None) -> Path:
-    latest_dir = FOUNDATION_ROOT / "Releases" / "Latest"
-    latest_dir.mkdir(parents=True, exist_ok=True)
+    packages_dir = FOUNDATION_ROOT / "Packages"
+    packages_dir.mkdir(parents=True, exist_ok=True)
 
     keep_names = {"README.md", "FEATURES.md", "RELEASE_NOTES.md", "CHANGELOG.md", "SHA256SUMS.txt"}
-    for item in list(latest_dir.iterdir()):
+    for item in list(packages_dir.iterdir()):
         if item.is_dir():
             shutil.rmtree(item, onexc=_handle_remove_readonly)
         elif item.is_file() and item.name not in keep_names and not (item.name.startswith("Foundation-v") and item.name.endswith(".zip")):
@@ -154,11 +154,11 @@ def stage_clean_release_bundle(version: str = "0.6.0", sdk_dir: Path | None = No
             item.unlink()
 
     if sdk_dir is not None and sdk_dir.exists() and not os.environ.get("FOUNDATION_SKIP_RELEASE_ZIP"):
-        stage_sdk_release_zip(sdk_dir, latest_dir, version)
-        return latest_dir
+        stage_sdk_release_zip(sdk_dir, packages_dir, version)
+        return packages_dir
 
-    generate_sha256sums(latest_dir)
-    return latest_dir
+    generate_sha256sums(packages_dir)
+    return packages_dir
 
 
 def publish_sdk(version: str = "0.6.0", ui_version: str = "0.6.0", configuration: str = "Release") -> dict[str, object]:
@@ -172,9 +172,6 @@ def publish_sdk(version: str = "0.6.0", ui_version: str = "0.6.0", configuration
     tools_dir = DEV_ROOT / "tools"
     isolated_shared_libs = bool(os.environ.get("FOUNDATION_SHARED_LIBS_ROOT"))
     targets = [SHARED_LIBS_ROOT / ver_tag, SHARED_LIBS_ROOT / "Latest"]
-    if not isolated_shared_libs:
-        purge_stale_pdbs(FOUNDATION_ROOT / "Builds")
-        targets.append(FOUNDATION_ROOT / "Builds" / ver_tag / "app")
     manifest: dict[str, object] = {}
     for target in targets:
         manifest = _populate_sdk_target(target, clean_ver, ui_version, binaries, web_src, web_assets, py_core, tools_dir)

@@ -4,7 +4,7 @@
   "name": "Foundation",
   "projectGroup": "Personal",
   "relativePath": "Personal/Foundation",
-  "containerTier": "Tier A (4-Folder)",
+  "containerTier": "Tier S (3-Folder SDK)",
   "ecosystemTier": "Tier1_Infrastructure",
   "appArchetype": "SDK",
   "version": "0.6.0",
@@ -16,9 +16,9 @@
   "supersededBy": null,
   "tasklistDetailLevel": 3,
   "openTaskCount": 0,
-  "completedTaskCount": 68,
+  "completedTaskCount": 73,
   "projectLead": "Stream",
-  "openReportCount": 2,
+  "openReportCount": 0,
   "isPublicRepo": true,
   "requireHumanReviewBeforePush": false,
   "gates": {
@@ -39,5 +39,7 @@
     "secretEnvKey": "DISCORD_WEBHOOK_FOUNDATION",
     "autoPostOnRelease": true
   },
-  "updatedAtUtc": "2026-11-29T10:32:00.000Z"
+  "updatedAtUtc": "2026-12-01T05:03:37.000Z",
+  "projectRole": "sdk",
+  "projectCluster": "Core SDKs & Infra"
 }

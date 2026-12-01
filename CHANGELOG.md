@@ -7,6 +7,9 @@ and this project adheres to strict 3-part [Semantic Versioning (`MAJOR.MINOR.PAT
 
 ## [Unreleased]
 
+### Changed
+- **3-Folder `Tier S` SDK Layout Cutover (`Dev/tools/sync_foundation_sdk.py`, `Dev/tools/ExeboxStreamHelpers.ps1`):** Migrated `Foundation` onto the 3-folder `Tier S` SDK layout (`Archive\`, `Dev\`, `Packages\`) and 4-file clean outer root, updated `sync_foundation_sdk.py` to target `_SharedLibs/Foundation` and `Packages/` without recreating `Builds/` or `Releases/`, and repointed `ExeboxStreamHelpers.ps1` to `e2e-qa/viewer`.
+
 ## [0.6.0] - 2026-11-29
 ### Added
 - **Shared Single-Instance `TrayDaemonHost` (`Foundation.UI\Desktop\TrayDaemonHost.cs` & `foundation_core.tray_daemon`):** Unified tray icon, menu builder, `PidSafeLockfile`/`PidSentinelLock` orphan lock cleanup, 63-character tooltip clamping (`ClampNotifyIconTooltip` / `clamp_notify_tooltip`), busy-badge HICON creation and `DestroyIcon` cleanup before adapter disposal, periodic lease heartbeat refreshes, and `ProcessExit`/`CancelKeyPress`/`atexit`/signal teardown (`HeadlessTrayIconAdapter`, `WinFormsTrayIconAdapter`, `HeadlessTrayBackend`, `Win32TrayBackend`).

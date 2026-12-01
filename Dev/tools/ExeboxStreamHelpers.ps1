@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # @module: Foundation.Tools.ExeboxStreamHelpers
 # @purpose: Shared Desktop preflight, Always-On Web Test Viewer Hub (http://127.0.0.1:5005) check, and suite-wide Virtual Desktop Compositor helpers (+ backward-compatible legacy shims) for Stage 2 E2E suites.
-# @depends-on: exebox-stream/bin/DesktopCapture/ExeboxDesktopCapture.exe
+# @depends-on: e2e-qa/viewer/bin/DesktopCapture/ExeboxDesktopCapture.exe
 # @exports: Get-ExeboxDesktopName, Get-ExeboxHubHealth, Test-ExeboxViewerActive, Test-ExeboxVlcViewerActive, Initialize-ExeboxTestViewerPreflight, Start-ExeboxDesktopStream, Attach-ExeboxAutomationWindow, Detach-ExeboxAutomationWindow, Send-ExeboxStreamEvent, Stop-ExeboxDesktopStream, Start-ExeboxLiveVlcStream, Stop-ExeboxLiveVlcStream
 
 Set-StrictMode -Version Latest
@@ -38,7 +38,7 @@ function Get-ExeboxDesktopName {
 }
 
 function Get-ExeboxCaptureExePath {
-    return (Join-Path $env:USERPROFILE ".gemini\config\skills\exebox-stream\bin\DesktopCapture\ExeboxDesktopCapture.exe")
+    return (Join-Path $env:USERPROFILE ".gemini\config\skills\e2e-qa\viewer\bin\DesktopCapture\ExeboxDesktopCapture.exe")
 }
 
 function Get-ExeboxHubHealth {

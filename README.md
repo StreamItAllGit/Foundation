@@ -59,8 +59,8 @@ with open_wal_sqlite(opts.data_dir / "app.db") as conn:
 | Copy-paste integration recipes | [Dev/docs/USER_GUIDE.md](Dev/docs/USER_GUIDE.md) | Quickstart recipes for installers, UI automation, Web UI, Python, Core & 4-drive sandboxes |
 | Architecture, file registry, SQLite pragmas & ADRs | [Dev/docs/ARCHITECTURE.md](Dev/docs/ARCHITECTURE.md) | Dependency graph, runtime pipelines, SLOC inventory & ADR notes |
 | Build, test, SDK publish & sandbox CLI commands | [Dev/docs/OPERATIONS.md](Dev/docs/OPERATIONS.md) | Exact build/sync/release commands, exit codes & operational runbooks |
-| Features, roadmap & version history | [FEATURES.md](FEATURES.md) · [ROADMAP.md](ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | Module inventory, milestone horizon & Keep a Changelog ledger |
-| Security policy & contributing | [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) | Security invariants, vulnerability disclosure & PR workflow |
+| Features, roadmap & version history | [FEATURES.md](Dev/docs/FEATURES.md) · [ROADMAP.md](Dev/docs/ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | Module inventory, milestone horizon & Keep a Changelog ledger |
+| Security policy & contributing | [SECURITY.md](.github/SECURITY.md) · [CONTRIBUTING.md](.github/CONTRIBUTING.md) | Security invariants, vulnerability disclosure & PR workflow |
 
 ---
 
@@ -115,7 +115,7 @@ python Dev/tools/run_sandbox_e2e.py --app-id myapp --version 0.1.0 --installer p
 - **GitHub Beta Releases:** [github.com/StreamItAllGit/Foundation/releases](https://github.com/StreamItAllGit/Foundation/releases) (`v0.6.0` Beta SDK ZIP, release notes & SHA-256 checksums)
 - **Release Track:** `v0.6.0` — Beta (Public Repository)
 - **License:** Distributed under the [MIT License](LICENSE).
-- **Security & Contributing:** See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Security & Contributing:** See [SECURITY.md](.github/SECURITY.md) and [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 - **Clean-Room & Zero-PII Guarantee:** Contains zero copyrighted ROMs, BIOS dumps, proprietary keys, or workstation-specific credentials/paths.
 
 ---

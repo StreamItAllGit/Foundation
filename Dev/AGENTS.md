@@ -2,10 +2,11 @@
 
 - **Role:** Shared SDK (`v0.6.0`: `Core`, `Retro`, `Sidecars`, `Server`, `Launcher`, `UI`, `Installer`, `Automation`, `@foundation/ui`, `foundation_core`).
 - **Agent Fast-Path:** `README.md` (Routing Matrix) -> `Dev\docs\INTERFACES.md` (1-Stop API Dictionary) -> `Dev\docs\ARCHITECTURE.md` (File Registry).
+- **Charter & Design:** [CHARTER.md](Dev/docs/CHARTER.md) | [DESIGN.md](Dev/docs/DESIGN.md)
 - **Workspace & Hub:** [`Dev/`](Dev/) | Read-Only Hub: `<PROJECTS_ROOT>\SharedLibs\Foundation\`
 
 ## 1. Quartet & State
-- [`README.md`](README.md) | [`FEATURES.md`](FEATURES.md) | [`ROADMAP.md`](ROADMAP.md) | [`CHANGELOG.md`](CHANGELOG.md) | [`active.state`](active.state)
+- [`README.md`](../README.md) | [`FEATURES.md`](docs/FEATURES.md) | [`ROADMAP.md`](docs/ROADMAP.md) | [`CHANGELOG.md`](../CHANGELOG.md) | [`active.state`](../active.state)
 
 ## 2. Manuals & Active Docs (`Dev\docs\`)
 - **Manual Shelf:** [INTERFACES.md](Dev/docs/INTERFACES.md) | [ARCHITECTURE.md](Dev/docs/ARCHITECTURE.md) | [USER_GUIDE.md](Dev/docs/USER_GUIDE.md) | [OPERATIONS.md](Dev/docs/OPERATIONS.md)
