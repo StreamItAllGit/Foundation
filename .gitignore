@@ -86,3 +86,4 @@ ehthumbs.db
 *.local.json
 *.local.env
 .beta.env
+Dev/docs/SPEC.*.md
