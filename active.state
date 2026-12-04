@@ -16,7 +16,7 @@
   "supersededBy": null,
   "tasklistDetailLevel": 3,
   "openTaskCount": 0,
-  "completedTaskCount": 73,
+  "completedTaskCount": 78,
   "projectLead": "Stream",
   "openReportCount": 0,
   "isPublicRepo": true,
@@ -28,18 +28,21 @@
     "isInspecterVerified": true,
     "isTessaSynced": true
   },
-  "notes": "Foundation v0.6.0 pre-packaging docs/state synced (Beta — Pre-1.0): shared TrayDaemonHost (C# Foundation.UI + Python foundation_core.tray_daemon), pure-stdlib foundation_core.server + server_sse (TieredAuthEngine PBKDF2/HMAC parity, suite.manifest.json, 401/disconnect-safe SSE), zero-NuGet Foundation.Launcher verified self-update check & staged handoff, PidSafeLockfile Windows handle contention fix, 0 PY-003 hits, split pages.yml build->deploy, and full Phase 3 verification (66/66 C# Release & Debug, 32/32 Python unittest, P0/P1/P3/PY-003=0, 7.63 MB NativeAOT, 12/12 Stage 2 sandbox, /optimize gains).",
+  "notes": "Foundation v0.6.0 pre-packaging docs/state synced (Beta \u2014 Pre-1.0): shared TrayDaemonHost (C# Foundation.UI + Python foundation_core.tray_daemon), pure-stdlib foundation_core.server + server_sse (TieredAuthEngine PBKDF2/HMAC parity, suite.manifest.json, 401/disconnect-safe SSE), zero-NuGet Foundation.Launcher verified self-update check & staged handoff, PidSafeLockfile Windows handle contention fix, 0 PY-003 hits, split pages.yml build->deploy, and full Phase 3 verification (66/66 C# Release & Debug, 32/32 Python unittest, P0/P1/P3/PY-003=0, 7.63 MB NativeAOT, 12/12 Stage 2 sandbox, /optimize gains).",
   "discordPost": {
     "isEnabled": true,
-    "serverName": null,
-    "guildId": null,
-    "channelName": null,
-    "channelId": null,
+    "serverName": "Stream & Friends",
+    "guildId": "106436280111349760",
+    "channelName": "personal-webhooks",
+    "channelId": "1564845210633117887",
     "deliveryMethod": "webhook",
-    "secretEnvKey": "DISCORD_WEBHOOK_FOUNDATION",
-    "autoPostOnRelease": true
+    "secretEnvKey": "DISCORD_WEBHOOK_PERSONAL_PRIVATE",
+    "autoPostOnCommit": true,
+    "autoPostOnRelease": true,
+    "postMode": "direct"
   },
-  "updatedAtUtc": "2026-12-01T05:03:37.000Z",
+  "updatedAtUtc": "2026-12-03T02:53:01Z",
   "projectRole": "sdk",
-  "projectCluster": "Core SDKs & Infra"
+  "projectCluster": "Core SDKs & Infra",
+  "projectStage": "build"
 }
