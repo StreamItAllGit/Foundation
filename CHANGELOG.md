@@ -7,6 +7,16 @@ and this project adheres to strict 3-part [Semantic Versioning (`MAJOR.MINOR.PAT
 
 ## [Unreleased]
 
+
+
+
+
+### Changed
+- **Workspace Hygiene (`/clean` -- 2026-12-20)**: purged 340.16 KB of disposable caches.
+### Changed
+- **Workspace Hygiene (`/clean` -- 2026-12-13)**: purged 339.92 KB of disposable caches.
+### Changed
+- **Workspace Hygiene (`/clean` -- 2026-12-06)**: purged 1.34 MB of disposable caches; vaulted 2 historical builds/archives (>10 releases back) into Archive\Archive.7z (zero deletions per Std 34 §2.2).
 ### Changed
 - **3-Folder `Tier S` SDK Layout Cutover (`Dev/tools/sync_foundation_sdk.py`, `Dev/tools/ExeboxStreamHelpers.ps1`):** Migrated `Foundation` onto the 3-folder `Tier S` SDK layout (`Archive\`, `Dev\`, `Packages\`) and 4-file clean outer root, updated `sync_foundation_sdk.py` to target `_SharedLibs/Foundation` and `Packages/` without recreating `Builds/` or `Releases/`, and repointed `ExeboxStreamHelpers.ps1` to `e2e-qa/viewer`.
 

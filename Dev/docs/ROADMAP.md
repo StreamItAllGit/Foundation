@@ -117,3 +117,10 @@ v0.6.0 (Beta) --> v0.7.0 (JobQueue/Scheduler + Doctor/Backup + NativeAOT Core Su
 ## 5. Icebox & Cutting-Room Floor
 
 _No concepts are currently parked here. Ideas cut from a milestone are recorded in this section._
+
+---
+
+## Language & Architecture Alignment Note (2026-12-16)
+
+- **Audit Finding (`Duplicate Python Shim — #15 Python`):** The `Dev/lib/foundation_core` Python package (`28 .py`) exists solely to maintain runtime/E2E parity for legacy `#15 Python` sister suites (`Greenroom`, `Redroom`, `StreamEngine`, `NeuroPlay`).
+- **Recommendation:** Once Bucket 1 sister daemons migrate to **`#1 C# (.NET 10+ NativeAOT)`**, deprecate and retire the duplicate Python `foundation_core` layer so `Foundation` stays pure `#1 C#` (`Standard 08 §1`).

@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -65,6 +66,75 @@ def build_sandbox_child_env(cfg: dict[str, Any]) -> dict[str, str]:
         if cfg["drives"].get(role):
             env[role] = cfg["drives"][role]
     return env
+
+
+def _resolve_spawndock_conn() -> tuple[int, str] | None:
+    """Return (port, token) when the SpawnDock IPC daemon (127.0.0.1:5299) is healthy."""
+    base = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData/Local") / "SpawnDock"
+    port = 5299
+    if (pf := base / "daemon.port").is_file() and (raw := pf.read_text(encoding="utf-8").strip()).isdigit():
+        port = int(raw)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1.5) as resp:
+            if resp.status != 200:
+                return None
+    except OSError:
+        return None
+    if not (tf := base / "session.token").is_file():
+        return None
+    tok = tf.read_text(encoding="utf-8").strip()
+    return (port, tok) if len(tok) >= 16 else None
+
+
+def spawn_visible_via_spawndock(target: Path, args: list[str], cwd: Path, label: str, env: dict[str, str]) -> dict[str, Any]:
+    """Launch a visible non-focused GUI process via SpawnDock (or visible Popen fallback)."""
+    sd = _resolve_spawndock_conn()
+    if sd is not None:
+        port, token = sd
+        payload = json.dumps({
+            "target": str(target),
+            "args": args,
+            "cwd": str(cwd),
+            "label": label,
+            "windowMode": "nofocus",
+            "env": env,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/spawn",
+            data=payload,
+            headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {token}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            out = json.loads(resp.read().decode("utf-8"))
+        return {"mode": "spawndock", "port": port, "token": token, "spawnId": out["process"]["spawnId"]}
+    proc = subprocess.Popen(_launch_cmd(target, args), cwd=str(cwd), env=env)
+    return {"mode": "subprocess_visible", "proc": proc}
+
+
+def kill_spawndock_spawn(handle: dict[str, Any] | None) -> None:
+    """Terminate a temporary visible process launched via SpawnDock or Popen."""
+    if not handle:
+        return
+    if handle.get("mode") == "spawndock":
+        payload = json.dumps({"id": handle["spawnId"]}).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{handle['port']}/api/kill",
+            data=payload,
+            headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {handle['token']}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5):
+                pass
+        except OSError:
+            return
+    elif (proc := handle.get("proc")) is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def _launch_cmd(target: Path, extra_args: list[str]) -> list[str]:
@@ -191,7 +261,16 @@ def run_stage2_e2e(args: argparse.Namespace) -> tuple[dict[str, Any], Path, int]
         proc = _run_child(_launch_cmd(exe, probe_args), child_env, args.timeout_seconds, cwd=install_dir)
         if proc.returncode != 0:
             raise RuntimeError(f"App probe exit={proc.returncode}: {(proc.stderr or proc.stdout).strip()}")
-        return f"Booted {exe.name} {' '.join(probe_args)} (exit=0)."
+        gui_note = ""
+        if getattr(args, "launch_gui_seconds", 0) > 0:
+            gui_args = shlex.split(args.gui_args) if getattr(args, "gui_args", None) else ["--data-dir", str(install_dir / "data"), "--log-dir", str(install_dir / "logs")]
+            handle = spawn_visible_via_spawndock(exe, gui_args, install_dir, f"{app_id} v{clean_ver} Stage2", child_env)
+            try:
+                time.sleep(float(args.launch_gui_seconds))
+                gui_note = f"; GUI visible ({handle['mode']})"
+            finally:
+                kill_spawndock_spawn(handle)
+        return f"Booted {exe.name} {' '.join(probe_args)} (exit=0){gui_note}."
 
     def s05() -> str:
         (d_root / "Media").mkdir(parents=True, exist_ok=True)
@@ -337,6 +416,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("--app-probe-args", {}), ("--missing-file-arg", {}), ("--missing-file-hook", {}),
         ("--missing-file-expected-exit", {"type": int, "nargs": "+", "default": [0, 1, 2]}),
         ("--disc-iso", {}), ("--disc-verify-hook", {}), ("--receipt-out", {}),
+        ("--launch-gui-seconds", {"type": float, "default": 0.0}), ("--gui-args", {}),
         ("--timeout-seconds", {"type": int, "default": 120}), ("--no-subst", {"action": "store_true"}),
     ):
         p.add_argument(flag, **kw)

@@ -80,8 +80,15 @@ def get_subst_mappings() -> dict[str, Path]:
     return {f"{m.group(1).upper()}:": Path(m.group(2).strip()).resolve() for ln in _subst([]).splitlines() if (m := pat.match(ln))}
 
 
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def _host_programs_roots(subst_map: dict[str, Path]) -> list[Path]:
-    extra = [p.resolve() for ch in "DEFGHIJKLMNOPQRSTUVWXYZ" if f"{ch}:" not in subst_map and (p := Path(f"{ch}:{os.sep}Programs")).exists()] if os.name == "nt" else []
+    extra = [p.resolve() for ch in "DEFGHIJKLMNOPQRSTUVWXYZ" if f"{ch}:" not in subst_map and _safe_exists(p := Path(f"{ch}:{os.sep}Programs"))] if os.name == "nt" else []
     return ([Path(os.environ["LOCALAPPDATA"]).resolve() / "Programs"] if os.environ.get("LOCALAPPDATA") else []) + extra
 
 

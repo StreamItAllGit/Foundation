@@ -1,5 +1,6 @@
 # Project Context: Foundation (`<PROJECTS_ROOT>\Foundation\`)
 
+- **Human-Authored Trial (2026-12-19–26):** Finalized code/art/models/public text are Stream-authored; Miles makes concepts/drafts & runs requested automation ([Std 20](file:///D:/Projects/Personal/_DevBible/20_AGENT_GOVERNANCE.md)).
 - **Role:** Shared SDK (`v0.6.0`: `Core`, `Retro`, `Sidecars`, `Server`, `Launcher`, `UI`, `Installer`, `Automation`, `@foundation/ui`, `foundation_core`).
 - **Agent Fast-Path:** `README.md` (Routing Matrix) -> `Dev\docs\INTERFACES.md` (1-Stop API Dictionary) -> `Dev\docs\ARCHITECTURE.md` (File Registry).
 - **Charter & Design:** [CHARTER.md](Dev/docs/CHARTER.md) | [DESIGN.md](Dev/docs/DESIGN.md)

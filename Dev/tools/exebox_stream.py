@@ -21,6 +21,23 @@ import urllib.request
 import uuid
 
 DEFAULT_HUB_URL: str = "http://127.0.0.1:5005"
+DEFAULT_SPAWNDOCK_URL: str = "http://127.0.0.1:5299"
+
+
+def get_spawndock_health(spawndock_url: str = DEFAULT_SPAWNDOCK_URL, timeout_s: float = 0.8) -> dict[str, Any] | None:
+    """Return SpawnDock health payload when the interactive SpawnDock monitor is live."""
+    url = f"{spawndock_url.rstrip('/')}/api/health"
+    with suppress(OSError, urllib.error.URLError, ValueError):
+        with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+            if resp.status == 200:
+                parsed = json.loads(resp.read().decode("utf-8"))
+                if isinstance(parsed, dict) and parsed.get("ok"):
+                    return parsed
+    return None
+
+
+def is_spawndock_active(spawndock_url: str = DEFAULT_SPAWNDOCK_URL) -> bool:
+    return get_spawndock_health(spawndock_url) is not None
 
 
 @dataclass(slots=True)
@@ -61,6 +78,10 @@ def _post_json(url: str, payload: dict[str, Any], timeout_s: float = 2.0) -> boo
 
 
 def get_viewer_hub_health(hub_url: str = DEFAULT_HUB_URL, timeout_s: float = 1.5) -> dict[str, Any] | None:
+    if hub_url.rstrip("/") == DEFAULT_HUB_URL:
+        sd = get_spawndock_health(timeout_s=min(timeout_s, 0.8))
+        if sd is not None:
+            return {"ok": True, "viewerCount": 1, "spawnDock": True, "port": sd.get("port", 5299)}
     url = f"{hub_url.rstrip('/')}/api/v1/health"
     with suppress(OSError, urllib.error.URLError, ValueError):
         with urllib.request.urlopen(url, timeout=timeout_s) as resp:
@@ -116,11 +137,13 @@ def start_exebox_desktop_stream(
 ) -> ExeboxStreamHandle | None:
     if os.name != "nt":
         return None
+    clean_hub = hub_url.rstrip("/")
+    if clean_hub == DEFAULT_HUB_URL and is_spawndock_active():
+        return None
     cap_exe = _capture_exe_path()
     if not cap_exe.is_file():
         return None
 
-    clean_hub = hub_url.rstrip("/")
     _preflight_viewer(clean_hub)
     session_id = f"s2-{uuid.uuid4().hex[:8]}"
     ctrl_file = Path(tempfile.gettempdir()) / f"exebox_ctrl_{session_id}.txt"
