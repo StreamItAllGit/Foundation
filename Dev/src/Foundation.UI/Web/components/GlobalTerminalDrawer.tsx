@@ -1,17 +1,29 @@
 // @module: Foundation.UI.Web.GlobalTerminalDrawer
-// @purpose: Standard 09 §4.5 docked resizable bottom terminal pane (168px-600px, S/M/L presets, collapsible mobile filters, ResizeObserver + bottom sentinel, ConfirmActionModal dual cancellation).
+// @purpose: Docked resizable bottom terminal pane with S/M/L height presets, collapsible mobile filters,
+//           auto-scroll observation, and dual job cancellation confirmation.
 // @depends-on: react, ./ModalDialog, ./TerminalToolbarAndFilters, ./terminalDrawerCore
 // @exports: GlobalTerminalDrawer, GlobalTerminalDrawerProps, TerminalJobStatusDto, isReplaceableProgressLine
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ConfirmActionModal } from './ModalDialog';
-import { TerminalToolbarAndFilters } from './TerminalToolbarAndFilters';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ConfirmActionModal } from "./ModalDialog";
+import { TerminalToolbarAndFilters } from "./TerminalToolbarAndFilters";
 import {
-  clampTerminalDrawerHeight, coalesceTerminalLogBatch, computeTerminalDrawerPresetHeight,
-  DEFAULT_TERMINAL_HEIGHT, isMobileTerminalViewport, isReplaceableProgressLine, logBadgeColor,
-  MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, shouldShowLogLine,
-  type TerminalActiveJobDto, type TerminalHeightPreset, type TerminalLogLine, type TerminalVerbosityLevel,
-} from './terminalDrawerCore';
+  clampTerminalDrawerHeight,
+  coalesceTerminalLogBatch,
+  computeTerminalDrawerPresetHeight,
+  DEFAULT_TERMINAL_HEIGHT,
+  getTerminalDrawerHeightBounds,
+  isMobileTerminalViewport,
+  isReplaceableProgressLine,
+  isTerminalToggleShortcut,
+  logBadgeColor,
+  shouldShowLogLine,
+  type TerminalActiveJobDto,
+  type TerminalDrawerHeightBounds,
+  type TerminalHeightPreset,
+  type TerminalLogLine,
+  type TerminalVerbosityLevel
+} from "./terminalDrawerCore";
 
 export { isReplaceableProgressLine };
 
@@ -36,7 +48,9 @@ export interface GlobalTerminalDrawerProps {
   configuredVerbosity?: TerminalVerbosityLevel;
   configuredHistoryLimit?: number;
   onJobUpdated?: (status: TerminalActiveJobDto) => void;
-  onFetchInitialState?: (historyLimit: number) => Promise<{ logs: TerminalLogLine[]; activeJob?: TerminalActiveJobDto | null }>;
+  onFetchInitialState?: (
+    historyLimit: number
+  ) => Promise<{ logs: TerminalLogLine[]; activeJob?: TerminalActiveJobDto | null }>;
   onClearTerminal?: () => Promise<TerminalLogLine[] | void> | void;
   onClearLogs?: () => void;
   onAppendLogLine?: (line: string) => void;
@@ -44,246 +58,591 @@ export interface GlobalTerminalDrawerProps {
   onCancelAllJobs?: () => Promise<unknown> | void;
   onOpenQueueModal?: () => void;
   onPreferencesChanged?: (verbosity: TerminalVerbosityLevel, historyLimit: number) => void;
-  onUpdatePreferences?: (prefs: { verbosity?: TerminalVerbosityLevel; historyLimit?: number }) => Promise<unknown> | void;
+  onUpdatePreferences?: (prefs: {
+    verbosity?: TerminalVerbosityLevel;
+    historyLimit?: number;
+  }) => Promise<unknown> | void;
+}
+
+const DEFAULT_HISTORY_LIMIT = 250;
+const MIN_HISTORY_LIMIT = 50;
+const LOG_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+const VALID_VERBOSITY_LEVELS: ReadonlySet<string> = new Set<TerminalVerbosityLevel>([
+  "Quiet",
+  "Normal",
+  "Verbose",
+  "Trace"
+]);
+const LEGACY_PREFIX_PATTERN = /^\[([A-Za-z]+)\]\s*(.*)$/;
+
+function isTerminalVerbosityLevel(value: unknown): value is TerminalVerbosityLevel {
+  return typeof value === "string" && VALID_VERBOSITY_LEVELS.has(value);
+}
+
+function normalizeHistoryLimit(value: unknown, fallback = DEFAULT_HISTORY_LIMIT): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < MIN_HISTORY_LIMIT) return fallback;
+
+  return Math.floor(value);
+}
+
+function clampPercent(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function toOptionalNonNegativeInt(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+
+  return Math.max(0, Math.trunc(value));
+}
+
+function formatLogTime(timestampUtc: string): string {
+  if (typeof timestampUtc !== "string" || !timestampUtc.trim()) return "";
+
+  const parsedDate = new Date(timestampUtc);
+  return Number.isNaN(parsedDate.getTime()) ? "" : LOG_TIME_FORMATTER.format(parsedDate);
 }
 
 function parseLegacyStringLines(lines: string[]): TerminalLogLine[] {
-  return lines.map((raw, idx) => {
-    const m = /^\[([A-Za-z]+)\]\s*(.*)$/.exec(raw.trim());
-    return { seq: idx + 1, timestampUtc: new Date().toISOString(), level: m ? m[1].toUpperCase() : 'INFO', message: m ? m[2] : raw };
+  return lines.map((rawLine, index) => {
+    const safeText = typeof rawLine === "string" ? rawLine : String(rawLine ?? "");
+    const match = LEGACY_PREFIX_PATTERN.exec(safeText.trim());
+    return {
+      seq: index + 1,
+      timestampUtc: "",
+      level: match ? match[1].toUpperCase() : "INFO",
+      message: match ? match[2] : safeText
+    };
   });
 }
 
+function readSavedOpen(storagePrefix: string): boolean {
+  try {
+    return localStorage.getItem(`${storagePrefix}-open`) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function readSavedHeight(storagePrefix: string): number {
+  try {
+    const savedValue = Number(localStorage.getItem(`${storagePrefix}-height`));
+    if (Number.isFinite(savedValue) && savedValue >= 140) return clampTerminalDrawerHeight(savedValue);
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+
+  return clampTerminalDrawerHeight(DEFAULT_TERMINAL_HEIGHT);
+}
+
+function readSavedPreset(storagePrefix: string): TerminalHeightPreset {
+  try {
+    const savedPreset = localStorage.getItem(`${storagePrefix}-preset`);
+    if (savedPreset === "S" || savedPreset === "M" || savedPreset === "L" || savedPreset === "custom") {
+      return savedPreset;
+    }
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+
+  return "M";
+}
+
+function ensureOkResponse(result: unknown): void {
+  if (typeof Response !== "undefined" && result instanceof Response && !result.ok) {
+    throw new Error(`HTTP ${result.status}`);
+  }
+}
+
 export const GlobalTerminalDrawer: React.FC<GlobalTerminalDrawerProps> = ({
-  jobStatus, job, logs: controlledLogs, logLines, connected = true, storagePrefix = 'sl-terminal',
-  configuredVerbosity, configuredHistoryLimit, onJobUpdated, onFetchInitialState, onClearTerminal,
-  onClearLogs, onAppendLogLine, onCancelCurrentJob, onCancelAllJobs, onOpenQueueModal,
-  onPreferencesChanged, onUpdatePreferences,
+  jobStatus,
+  job,
+  logs: controlledLogs,
+  logLines,
+  connected = true,
+  storagePrefix = "sl-terminal",
+  configuredVerbosity,
+  configuredHistoryLimit,
+  onJobUpdated,
+  onFetchInitialState,
+  onClearTerminal,
+  onClearLogs,
+  onAppendLogLine,
+  onCancelCurrentJob,
+  onCancelAllJobs,
+  onOpenQueueModal,
+  onPreferencesChanged,
+  onUpdatePreferences
 }) => {
   const effectiveJob: TerminalActiveJobDto | null = useMemo(() => {
     if (jobStatus !== undefined) return jobStatus;
     if (!job) return null;
+
     return {
-      isRunning: job.isRunning, jobName: job.jobName, currentStep: job.phase,
-      processedItems: job.processedItems, totalItems: job.totalItems,
-      progressPercent: job.percentComplete, lastSummary: job.lastSummary,
+      isRunning: job.isRunning,
+      jobName: job.jobName,
+      currentStep: job.phase,
+      phase: job.phase,
+      currentItem: job.currentItem,
+      processedItems: job.processedItems,
+      totalItems: job.totalItems,
+      progressPercent: job.percentComplete,
+      lastSummary: job.lastSummary
     };
   }, [jobStatus, job]);
 
-  const [expanded, setExpanded] = useState<boolean>(() => {
-    try { return localStorage.getItem(`${storagePrefix}-open`) === 'true'; } catch { return false; }
-  });
+  const [expanded, setExpanded] = useState<boolean>(() => readSavedOpen(storagePrefix));
   const [filtersOpen, setFiltersOpen] = useState<boolean>(() => !isMobileTerminalViewport());
-  const [heightPx, setHeightPx] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem(`${storagePrefix}-height`));
-      return Number.isFinite(saved) && saved >= 140 ? clampTerminalDrawerHeight(saved) : DEFAULT_TERMINAL_HEIGHT;
-    } catch { return DEFAULT_TERMINAL_HEIGHT; }
-  });
-  const [activePreset, setActivePreset] = useState<TerminalHeightPreset>(() => {
-    try {
-      const saved = localStorage.getItem(`${storagePrefix}-preset`) as TerminalHeightPreset | null;
-      return saved === 'S' || saved === 'M' || saved === 'L' || saved === 'custom' ? saved : 'M';
-    } catch { return 'M'; }
-  });
-  const [dragging, setDragging] = useState(false);
-  const [confirmKind, setConfirmKind] = useState<'current' | 'all' | null>(null);
+  const [heightPx, setHeightPx] = useState<number>(() => readSavedHeight(storagePrefix));
+  const [heightBounds, setHeightBounds] = useState<TerminalDrawerHeightBounds>(() => getTerminalDrawerHeightBounds());
+  const [activePreset, setActivePreset] = useState<TerminalHeightPreset>(() => readSavedPreset(storagePrefix));
+  const [isDragging, setIsDragging] = useState(false);
+  const [confirmKind, setConfirmKind] = useState<"current" | "all" | null>(null);
   const [internalLogs, setInternalLogs] = useState<TerminalLogLine[]>([]);
-  const [verbosity, setVerbosity] = useState<TerminalVerbosityLevel>(configuredVerbosity ?? 'Verbose');
-  const [historyLimit, setHistoryLimit] = useState<number>(configuredHistoryLimit ?? 250);
-  const [searchFilter, setSearchFilter] = useState('');
-  const [wrapLines, setWrapLines] = useState<boolean>(true);
+  const [verbosity, setVerbosity] = useState<TerminalVerbosityLevel>(() =>
+    isTerminalVerbosityLevel(configuredVerbosity) ? configuredVerbosity : "Verbose"
+  );
+  const [historyLimit, setHistoryLimit] = useState<number>(() => normalizeHistoryLimit(configuredHistoryLimit));
+  const [searchFilter, setSearchFilter] = useState("");
+  const [wrapLines, setWrapLines] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
 
+  const asideRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
-  const historyLimitRef = useRef<number>(historyLimit);
+  const isMountedRef = useRef(false);
+  const clearGenerationRef = useRef(0);
+  const dragCleanupRef = useRef<((shouldCommit: boolean) => void) | null>(null);
+  const dragHeightRef = useRef<number | null>(null);
+  const lastIsMobileRef = useRef<boolean>(isMobileTerminalViewport());
+  const autoScrollRef = useRef(autoScroll);
+  autoScrollRef.current = autoScroll;
+
+  const layoutRef = useRef({ heightPx, activePreset, expanded, filtersOpen });
+  layoutRef.current = { heightPx, activePreset, expanded, filtersOpen };
+
+  const callbacksRef = useRef({ onFetchInitialState, onJobUpdated, onAppendLogLine });
+  callbacksRef.current = { onFetchInitialState, onJobUpdated, onAppendLogLine };
+
+  const historyLimitRef = useRef(historyLimit);
   historyLimitRef.current = historyLimit;
 
   const activeLogs: TerminalLogLine[] = useMemo(() => {
     if (controlledLogs) return coalesceTerminalLogBatch([], controlledLogs, historyLimit);
     if (logLines) return coalesceTerminalLogBatch([], parseLegacyStringLines(logLines), historyLimit);
-    return internalLogs;
+
+    return internalLogs.length > historyLimit ? internalLogs.slice(internalLogs.length - historyLimit) : internalLogs;
   }, [controlledLogs, logLines, internalLogs, historyLimit]);
 
-  const persistLayout = useCallback((open: boolean, h: number, preset: TerminalHeightPreset) => {
-    try {
-      localStorage.setItem(`${storagePrefix}-open`, String(open));
-      localStorage.setItem(`${storagePrefix}-height`, String(h));
-      localStorage.setItem(`${storagePrefix}-preset`, preset);
-    } catch { /* ignore */ }
-  }, [storagePrefix]);
+  const persistLayout = useCallback(
+    (isOpen: boolean, nextHeightPx: number, preset: TerminalHeightPreset) => {
+      try {
+        localStorage.setItem(`${storagePrefix}-open`, String(isOpen));
+        localStorage.setItem(`${storagePrefix}-height`, String(nextHeightPx));
+        localStorage.setItem(`${storagePrefix}-preset`, preset);
+      } catch {
+        // Ignore storage access errors in restricted webviews.
+      }
+    },
+    [storagePrefix]
+  );
 
   const toggleExpanded = useCallback(() => {
-    setExpanded((prev) => { const next = !prev; persistLayout(next, heightPx, activePreset); return next; });
-  }, [heightPx, activePreset, persistLayout]);
-
-  useEffect(() => { if (configuredVerbosity) setVerbosity(configuredVerbosity); }, [configuredVerbosity]);
-  useEffect(() => { if (configuredHistoryLimit && configuredHistoryLimit >= 50) setHistoryLimit(configuredHistoryLimit); }, [configuredHistoryLimit]);
-
-  useEffect(() => {
-    if (!onFetchInitialState) return;
-    let disposed = false;
-    void onFetchInitialState(historyLimitRef.current).then((res) => {
-      if (disposed) return;
-      if (Array.isArray(res.logs)) setInternalLogs(coalesceTerminalLogBatch([], res.logs, historyLimitRef.current));
-      if (res.activeJob && onJobUpdated) onJobUpdated(res.activeJob);
-    }).catch(() => {});
-    return () => { disposed = true; };
-  }, [onFetchInitialState, onJobUpdated]);
+    const nextExpanded = !layoutRef.current.expanded;
+    layoutRef.current.expanded = nextExpanded;
+    setExpanded(nextExpanded);
+    persistLayout(nextExpanded, layoutRef.current.heightPx, layoutRef.current.activePreset);
+  }, [persistLayout]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => { if (e.ctrlKey && e.key === '`') { e.preventDefault(); toggleExpanded(); } };
-    const onResize = () => { setHeightPx((prev) => clampTerminalDrawerHeight(prev)); setFiltersOpen(!isMobileTerminalViewport()); };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', onResize);
-    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('resize', onResize); };
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      dragCleanupRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isTerminalVerbosityLevel(configuredVerbosity)) setVerbosity(configuredVerbosity);
+  }, [configuredVerbosity]);
+
+  useEffect(() => {
+    if (typeof configuredHistoryLimit === "number" && Number.isFinite(configuredHistoryLimit)) {
+      if (configuredHistoryLimit >= MIN_HISTORY_LIMIT) setHistoryLimit(Math.floor(configuredHistoryLimit));
+    }
+  }, [configuredHistoryLimit]);
+
+  const hasFetchInitialState = Boolean(onFetchInitialState);
+  useEffect(() => {
+    if (!hasFetchInitialState) return;
+
+    const fetchInitial = callbacksRef.current.onFetchInitialState;
+    if (!fetchInitial) return;
+
+    let isDisposed = false;
+    const startClearGeneration = clearGenerationRef.current;
+
+    Promise.resolve()
+      .then(() => fetchInitial(historyLimitRef.current))
+      .then((result) => {
+        if (isDisposed || !isMountedRef.current || !result) return;
+
+        if (Array.isArray(result.logs) && clearGenerationRef.current === startClearGeneration) {
+          setInternalLogs(coalesceTerminalLogBatch([], result.logs, historyLimitRef.current));
+        }
+        if (result.activeJob) callbacksRef.current.onJobUpdated?.(result.activeJob);
+      })
+      .catch(() => {
+        // Ignore unavailable initial state endpoint during startup.
+      });
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [hasFetchInitialState]);
+
+  useEffect(() => {
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (isTerminalToggleShortcut(event)) {
+        event.preventDefault();
+        toggleExpanded();
+      }
+    };
+
+    const handleWindowResize = () => {
+      const nextBounds = getTerminalDrawerHeightBounds();
+      setHeightBounds((previousBounds) =>
+        previousBounds.minHeight === nextBounds.minHeight && previousBounds.maxHeight === nextBounds.maxHeight
+          ? previousBounds
+          : nextBounds
+      );
+      setHeightPx((previousHeight) => clampTerminalDrawerHeight(previousHeight));
+
+      const isMobileNow = isMobileTerminalViewport();
+      if (isMobileNow !== lastIsMobileRef.current) {
+        lastIsMobileRef.current = isMobileNow;
+        setFiltersOpen(!isMobileNow);
+      }
+    };
+
+    window.addEventListener("keydown", handleWindowKeyDown);
+    window.addEventListener("resize", handleWindowResize);
+    return () => {
+      window.removeEventListener("keydown", handleWindowKeyDown);
+      window.removeEventListener("resize", handleWindowResize);
+    };
   }, [toggleExpanded]);
 
   const filteredLogs = useMemo(() => {
-    const q = searchFilter.trim().toLowerCase();
-    return activeLogs.filter((line) => shouldShowLogLine(line.level, verbosity) && (!q || line.message.toLowerCase().includes(q) || line.level.toLowerCase().includes(q)));
+    const normalizedQuery = searchFilter.trim().toLowerCase();
+    return activeLogs.filter((line) => {
+      if (!shouldShowLogLine(line.level, verbosity)) return false;
+      if (!normalizedQuery) return true;
+
+      return line.message.toLowerCase().includes(normalizedQuery) || line.level.toLowerCase().includes(normalizedQuery);
+    });
   }, [activeLogs, verbosity, searchFilter]);
 
-  const lastEntryKey = filteredLogs.length > 0 ? `${filteredLogs[filteredLogs.length - 1].seq}-${filteredLogs.length}` : 'empty';
-  const scrollToBottom = useCallback(() => { if (autoScroll && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [autoScroll]);
+  const lastEntryKey =
+    filteredLogs.length > 0 ? `${filteredLogs[filteredLogs.length - 1].seq}-${filteredLogs.length}` : "empty";
+
+  const scrollToBottom = useCallback(() => {
+    if (autoScrollRef.current && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  }, []);
 
   useEffect(() => {
-    if (expanded && autoScroll) { const raf = window.requestAnimationFrame(scrollToBottom); return () => window.cancelAnimationFrame(raf); }
+    if (!expanded || !autoScroll) return;
+
+    const frameId = window.requestAnimationFrame(scrollToBottom);
+    return () => window.cancelAnimationFrame(frameId);
   }, [lastEntryKey, expanded, autoScroll, heightPx, filtersOpen, scrollToBottom]);
 
   useEffect(() => {
-    if (!expanded || !bodyRef.current || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => { if (autoScroll) scrollToBottom(); });
-    ro.observe(bodyRef.current);
-    return () => ro.disconnect();
-  }, [expanded, autoScroll, scrollToBottom]);
+    if (!expanded || !bodyRef.current || typeof ResizeObserver === "undefined") return;
 
-  const handleSelectPreset = (preset: 'S' | 'M' | 'L') => {
-    const nextH = computeTerminalDrawerPresetHeight(preset, filtersOpen);
-    setHeightPx(nextH); setActivePreset(preset); persistLayout(true, nextH, preset);
+    const resizeObserver = new ResizeObserver(() => scrollToBottom());
+    resizeObserver.observe(bodyRef.current);
+    return () => resizeObserver.disconnect();
+  }, [expanded, scrollToBottom]);
+
+  const handleSelectPreset = (preset: "S" | "M" | "L") => {
+    const nextHeightPx = computeTerminalDrawerPresetHeight(preset, layoutRef.current.filtersOpen);
+    layoutRef.current.heightPx = nextHeightPx;
+    layoutRef.current.activePreset = preset;
+    setHeightPx(nextHeightPx);
+    setActivePreset(preset);
+    persistLayout(true, nextHeightPx, preset);
   };
 
   const handleToggleFilters = () => {
-    setFiltersOpen((prev) => {
-      const next = !prev;
-      if (activePreset === 'S' || activePreset === 'M' || activePreset === 'L') setHeightPx(computeTerminalDrawerPresetHeight(activePreset, next));
-      return next;
-    });
+    const nextFiltersOpen = !layoutRef.current.filtersOpen;
+    layoutRef.current.filtersOpen = nextFiltersOpen;
+    setFiltersOpen(nextFiltersOpen);
+
+    const currentPreset = layoutRef.current.activePreset;
+    if (currentPreset === "S" || currentPreset === "M" || currentPreset === "L") {
+      const nextHeightPx = computeTerminalDrawerPresetHeight(currentPreset, nextFiltersOpen);
+      layoutRef.current.heightPx = nextHeightPx;
+      setHeightPx(nextHeightPx);
+    }
   };
 
-  const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    setDragging(true);
-    const startY = e.clientY;
-    const startH = heightPx;
-    let latestH = startH;
-    const onMove = (me: PointerEvent) => { latestH = clampTerminalDrawerHeight(startH + (startY - me.clientY)); setHeightPx(latestH); setActivePreset('custom'); };
-    const onUp = (ue: PointerEvent) => {
-      target.releasePointerCapture(ue.pointerId); setDragging(false);
-      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
-      persistLayout(expanded, latestH, 'custom');
+  const handleDragPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    event.preventDefault();
+    dragCleanupRef.current?.(false);
+
+    const handleElement = event.currentTarget;
+    const activePointerId = event.pointerId;
+    try {
+      handleElement.setPointerCapture(activePointerId);
+    } catch {
+      // Ignore pointer capture errors on synthetic events.
+    }
+
+    setIsDragging(true);
+    const startClientY = event.clientY;
+    const startHeightPx = layoutRef.current.heightPx;
+    let latestHeightPx = startHeightPx;
+    dragHeightRef.current = startHeightPx;
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== activePointerId) return;
+
+      latestHeightPx = clampTerminalDrawerHeight(startHeightPx + (startClientY - moveEvent.clientY));
+      dragHeightRef.current = latestHeightPx;
+      if (asideRef.current) asideRef.current.style.height = `${latestHeightPx}px`;
+      handleElement.setAttribute("aria-valuenow", String(latestHeightPx));
     };
-    window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+
+    const cleanupDrag = (shouldCommit: boolean) => {
+      if (handleElement.hasPointerCapture?.(activePointerId)) {
+        try {
+          handleElement.releasePointerCapture(activePointerId);
+        } catch {
+          // Ignore release errors when capture was already lost.
+        }
+      }
+
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerFinish);
+      window.removeEventListener("pointercancel", handlePointerFinish);
+      dragCleanupRef.current = null;
+      dragHeightRef.current = null;
+
+      if (!shouldCommit || !isMountedRef.current) return;
+
+      setIsDragging(false);
+      if (latestHeightPx !== startHeightPx) {
+        layoutRef.current.heightPx = latestHeightPx;
+        layoutRef.current.activePreset = "custom";
+        setHeightPx(latestHeightPx);
+        setActivePreset("custom");
+        persistLayout(layoutRef.current.expanded, latestHeightPx, "custom");
+      }
+    };
+
+    const handlePointerFinish = (finishEvent: PointerEvent) => {
+      if (finishEvent.pointerId !== activePointerId) return;
+
+      cleanupDrag(true);
+    };
+
+    dragCleanupRef.current = cleanupDrag;
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerFinish);
+    window.addEventListener("pointercancel", handlePointerFinish);
   };
 
-  const handleSeparatorKeyDown = (e: React.KeyboardEvent) => {
-    let next = heightPx;
-    if (e.key === 'ArrowUp') next = clampTerminalDrawerHeight(heightPx + 24);
-    else if (e.key === 'ArrowDown') next = clampTerminalDrawerHeight(heightPx - 24);
-    else if (e.key === 'PageUp') next = clampTerminalDrawerHeight(heightPx + 96);
-    else if (e.key === 'PageDown') next = clampTerminalDrawerHeight(heightPx - 96);
-    else if (e.key === 'Home') next = clampTerminalDrawerHeight(MAX_TERMINAL_HEIGHT);
-    else if (e.key === 'End') next = MIN_TERMINAL_HEIGHT;
+  const handleSeparatorKeyDown = (event: React.KeyboardEvent) => {
+    let nextHeightPx = heightPx;
+    if (event.key === "ArrowUp") nextHeightPx = clampTerminalDrawerHeight(heightPx + 24);
+    else if (event.key === "ArrowDown") nextHeightPx = clampTerminalDrawerHeight(heightPx - 24);
+    else if (event.key === "PageUp") nextHeightPx = clampTerminalDrawerHeight(heightPx + 96);
+    else if (event.key === "PageDown") nextHeightPx = clampTerminalDrawerHeight(heightPx - 96);
+    else if (event.key === "Home") nextHeightPx = clampTerminalDrawerHeight(heightBounds.maxHeight);
+    else if (event.key === "End") nextHeightPx = clampTerminalDrawerHeight(heightBounds.minHeight);
     else return;
-    e.preventDefault();
-    setHeightPx(next); setActivePreset('custom'); persistLayout(expanded, next, 'custom');
+
+    event.preventDefault();
+    layoutRef.current.heightPx = nextHeightPx;
+    layoutRef.current.activePreset = "custom";
+    setHeightPx(nextHeightPx);
+    setActivePreset("custom");
+    persistLayout(expanded, nextHeightPx, "custom");
   };
 
-  const maxBound = typeof window !== 'undefined' ? Math.min(MAX_TERMINAL_HEIGHT, Math.max(240, window.innerHeight - 165)) : MAX_TERMINAL_HEIGHT;
-  const queuedCount = effectiveJob?.queuedCount ?? effectiveJob?.upNext?.length ?? 0;
-  const rawPct = effectiveJob?.progressPercent ?? effectiveJob?.percentComplete ?? null;
-  const pct = effectiveJob?.isRunning && typeof rawPct === 'number' ? Math.max(0, Math.min(100, Math.round(rawPct))) : null;
+  const handleClear = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    clearGenerationRef.current += 1;
+
+    if (!onClearTerminal) {
+      onClearLogs?.();
+      setInternalLogs([]);
+      return;
+    }
+
+    Promise.resolve()
+      .then(() => onClearTerminal())
+      .then((result) => {
+        if (!isMountedRef.current) return;
+
+        setInternalLogs(Array.isArray(result) ? coalesceTerminalLogBatch([], result, historyLimitRef.current) : []);
+      })
+      .catch(() => {
+        callbacksRef.current.onAppendLogLine?.("[ERROR] Failed to clear terminal logs.");
+      });
+  };
+
+  const handleConfirmCancel = () => {
+    if (confirmKind === null) return;
+
+    const cancelMode = confirmKind;
+    setConfirmKind(null);
+
+    const cancelAction = cancelMode === "all" ? onCancelAllJobs : onCancelCurrentJob;
+    const fallbackUrl = cancelMode === "all" ? "/api/v1/jobs/cancel-all" : "/api/v1/jobs/cancel-current";
+    const successMessage =
+      cancelMode === "all" ? "[JOB] Cancel All requested." : "[JOB] Active job cancellation requested.";
+
+    Promise.resolve()
+      .then(async () => {
+        const result = cancelAction ? await cancelAction() : await fetch(fallbackUrl, { method: "POST" });
+        ensureOkResponse(result);
+        callbacksRef.current.onAppendLogLine?.(successMessage);
+      })
+      .catch(() => {
+        callbacksRef.current.onAppendLogLine?.("[ERROR] Job cancellation request failed.");
+      });
+  };
+
+  const renderedHeightPx = dragHeightRef.current ?? heightPx;
+  const queuedCount =
+    toOptionalNonNegativeInt(effectiveJob?.queuedCount) ?? toOptionalNonNegativeInt(effectiveJob?.upNext?.length) ?? 0;
+  const rawPercent = clampPercent(effectiveJob?.progressPercent) ?? clampPercent(effectiveJob?.percentComplete);
+  const progressPercent = effectiveJob?.isRunning ? rawPercent : null;
 
   return (
-    <aside className="sl-terminal-docked fn-terminal-docked" style={expanded ? { height: `${heightPx}px` } : undefined} aria-label="Docked Terminal and Active Job Pane" data-testid="global-terminal-drawer">
+    <aside
+      ref={asideRef}
+      className="sl-terminal-docked fn-terminal-docked"
+      style={expanded ? { height: `${renderedHeightPx}px` } : undefined}
+      aria-label="Docked Terminal and Active Job Pane"
+      data-testid="global-terminal-drawer"
+    >
       {expanded ? (
         <div
-          role="separator" aria-orientation="horizontal" aria-label="Resize docked terminal pane"
-          aria-valuemin={MIN_TERMINAL_HEIGHT} aria-valuemax={maxBound} aria-valuenow={heightPx} tabIndex={0}
-          className={`sl-terminal-resize-handle fn-terminal-resize-handle${dragging ? ' dragging' : ''}`}
-          onPointerDown={handleDragPointerDown} onKeyDown={handleSeparatorKeyDown} onDoubleClick={() => handleSelectPreset('M')}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize docked terminal pane"
+          aria-valuemin={heightBounds.minHeight}
+          aria-valuemax={heightBounds.maxHeight}
+          aria-valuenow={renderedHeightPx}
+          tabIndex={0}
+          className={`sl-terminal-resize-handle fn-terminal-resize-handle${isDragging ? " dragging" : ""}`}
+          onPointerDown={handleDragPointerDown}
+          onKeyDown={handleSeparatorKeyDown}
+          onDoubleClick={() => handleSelectPreset("M")}
         />
       ) : null}
 
       <TerminalToolbarAndFilters
-        expanded={expanded} onToggleExpand={toggleExpanded} filtersOpen={filtersOpen} onToggleFilters={handleToggleFilters}
-        connected={connected} jobStatus={effectiveJob}
+        expanded={expanded}
+        onToggleExpand={toggleExpanded}
+        filtersOpen={filtersOpen}
+        onToggleFilters={handleToggleFilters}
+        connected={connected}
+        jobStatus={effectiveJob}
         latestLine={filteredLogs[filteredLogs.length - 1] ?? activeLogs[activeLogs.length - 1] ?? null}
-        queuedCount={queuedCount} pct={pct} activePreset={activePreset} onSelectPreset={handleSelectPreset}
+        queuedCount={queuedCount}
+        pct={progressPercent}
+        activePreset={activePreset}
+        onSelectPreset={handleSelectPreset}
         onOpenQueueModal={onOpenQueueModal}
-        onStopCurrentJob={(e) => { e.stopPropagation(); setConfirmKind('current'); }}
-        onStopAllJobs={(e) => { e.stopPropagation(); setConfirmKind('all'); }}
-        onClear={async (e) => {
-          e.stopPropagation();
-          if (onClearTerminal) { const res = await onClearTerminal(); setInternalLogs(Array.isArray(res) ? res : []); }
-          else { onClearLogs?.(); setInternalLogs([]); }
+        onStopCurrentJob={(event) => {
+          event.stopPropagation();
+          setConfirmKind("current");
         }}
+        onStopAllJobs={(event) => {
+          event.stopPropagation();
+          setConfirmKind("all");
+        }}
+        onClear={handleClear}
         verbosity={verbosity}
-        onVerbosityChange={(next) => { setVerbosity(next); onPreferencesChanged?.(next, historyLimit); void onUpdatePreferences?.({ verbosity: next }); }}
+        onVerbosityChange={(nextVerbosity) => {
+          setVerbosity(nextVerbosity);
+          onPreferencesChanged?.(nextVerbosity, historyLimit);
+          if (onUpdatePreferences) {
+            Promise.resolve()
+              .then(() => onUpdatePreferences({ verbosity: nextVerbosity }))
+              .catch(() => {
+                callbacksRef.current.onAppendLogLine?.("[ERROR] Failed to save terminal verbosity preference.");
+              });
+          }
+        }}
         historyLimit={historyLimit}
-        onHistoryLimitChange={(nextLimit) => { setHistoryLimit(nextLimit); onPreferencesChanged?.(verbosity, nextLimit); void onUpdatePreferences?.({ historyLimit: nextLimit }); }}
-        searchFilter={searchFilter} onSearchFilterChange={setSearchFilter}
-        wrapLines={wrapLines} onWrapLinesChange={setWrapLines}
-        autoScroll={autoScroll} onAutoScrollChange={setAutoScroll}
-        filteredCount={filteredLogs.length} totalCount={activeLogs.length}
+        onHistoryLimitChange={(nextLimit) => {
+          const normalizedLimit = normalizeHistoryLimit(nextLimit, historyLimit);
+          setHistoryLimit(normalizedLimit);
+          onPreferencesChanged?.(verbosity, normalizedLimit);
+          if (onUpdatePreferences) {
+            Promise.resolve()
+              .then(() => onUpdatePreferences({ historyLimit: normalizedLimit }))
+              .catch(() => {
+                callbacksRef.current.onAppendLogLine?.("[ERROR] Failed to save terminal history preference.");
+              });
+          }
+        }}
+        searchFilter={searchFilter}
+        onSearchFilterChange={setSearchFilter}
+        wrapLines={wrapLines}
+        onWrapLinesChange={setWrapLines}
+        autoScroll={autoScroll}
+        onAutoScrollChange={setAutoScroll}
+        filteredCount={filteredLogs.length}
+        totalCount={activeLogs.length}
       />
 
       {expanded ? (
         <div
-          ref={bodyRef} className="sl-terminal-body fn-terminal-body"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const isAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 35;
+          ref={bodyRef}
+          className="sl-terminal-body fn-terminal-body"
+          onScroll={(event) => {
+            const bodyElement = event.currentTarget;
+            const isAtBottom = bodyElement.scrollHeight - bodyElement.scrollTop - bodyElement.clientHeight <= 35;
+            autoScrollRef.current = isAtBottom;
             if (!isAtBottom && autoScroll) setAutoScroll(false);
             else if (isAtBottom && !autoScroll) setAutoScroll(true);
           }}
         >
-          {filteredLogs.map((l) => (
-            <div key={l.seq} className={`sl-log-line fn-log-line${wrapLines ? '' : ' nowrap'}`}>
-              <span style={{ color: '#64748b' }}>{new Date(l.timestampUtc).toLocaleTimeString()} </span>
-              <span style={{ color: logBadgeColor(l.level), fontWeight: 700 }}>[{l.level}]</span>{' '}
-              <span>{l.message}</span>
-            </div>
-          ))}
-          <div ref={bottomSentinelRef} data-last-entry-key={lastEntryKey} />
+          {filteredLogs.map((logLine) => {
+            const formattedTime = formatLogTime(logLine.timestampUtc);
+            return (
+              <div key={logLine.seq} className={`sl-log-line fn-log-line${wrapLines ? "" : " nowrap"}`}>
+                {formattedTime ? <span style={{ color: "#94a3b8" }}>{formattedTime} </span> : null}
+                <span style={{ color: logBadgeColor(logLine.level), fontWeight: 700 }}>[{logLine.level}]</span>{" "}
+                <span>{logLine.message}</span>
+              </div>
+            );
+          })}
+          <div data-last-entry-key={lastEntryKey} />
         </div>
       ) : null}
 
       <ConfirmActionModal
         open={confirmKind !== null}
-        title={confirmKind === 'all' ? 'Stop Active Job & Clear Queue?' : 'Stop Current Job?'}
+        title={confirmKind === "all" ? "Stop Active Job & Clear Queue?" : "Stop Current Job?"}
         message={
-          confirmKind === 'all'
-            ? `Are you sure you want to stop "${effectiveJob?.jobName || 'Active Job'}" and cancel all ${queuedCount} waiting job(s) in the FIFO queue?`
-            : `Are you sure you want to stop "${effectiveJob?.jobName || 'Active Job'}"? Any remaining queued jobs will still proceed.`
+          confirmKind === "all"
+            ? `Are you sure you want to stop "${effectiveJob?.jobName || "Active Job"}" and cancel all ` +
+              `${queuedCount} waiting job(s) in the FIFO queue?`
+            : `Are you sure you want to stop "${effectiveJob?.jobName || "Active Job"}"? ` +
+              "Any remaining queued jobs will still proceed."
         }
-        confirmLabel={confirmKind === 'all' ? 'Stop All Jobs' : 'Stop Current Job'}
+        confirmLabel={confirmKind === "all" ? "Stop All Jobs" : "Stop Current Job"}
         cancelLabel="Keep Running"
-        onConfirm={() => {
-          if (confirmKind === 'all') {
-            if (onCancelAllJobs) void onCancelAllJobs();
-            else void fetch('/api/v1/jobs/cancel-all', { method: 'POST' });
-            onAppendLogLine?.('[JOB] Cancel All requested.');
-          } else {
-            if (onCancelCurrentJob) void onCancelCurrentJob();
-            else void fetch('/api/v1/jobs/cancel-current', { method: 'POST' });
-            onAppendLogLine?.('[JOB] Active job cancellation requested.');
-          }
-          setConfirmKind(null);
-        }}
+        onConfirm={handleConfirmCancel}
         onCancel={() => setConfirmKind(null)}
       />
     </aside>

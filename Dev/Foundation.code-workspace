@@ -11,7 +11,25 @@
   ],
   "settings": {
     "dotnet.defaultSolution": "Foundation.sln",
-    "python.defaultInterpreterPath": "C:\\Python313",
+    "dotrush.roslyn.projectOrSolutionFiles": ["d:\\Projects\\Personal\\Foundation\\Dev\\Foundation.sln"],
+    "editor.formatOnSave": true,
+    "editor.rulers": [120],
+    "[csharp]": {
+      "editor.defaultFormatter": "nromanov.dotrush",
+      "editor.tabSize": 4
+    },
+    "python.defaultInterpreterPath": "C:\\Python313\\python.exe",
+    "ruff.interpreter": ["C:\\Python313\\python.exe"],
+    "ruff.configuration": {
+      "line-length": 120,
+      "format": {
+        "line-ending": "lf"
+      }
+    },
+    "[python]": {
+      "editor.defaultFormatter": "charliermarsh.ruff",
+      "editor.tabSize": 4
+    },
     "files.eol": "\n",
     "files.exclude": {
       "**/bin": true,

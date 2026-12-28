@@ -1,6 +1,8 @@
 // @module: Foundation.Tests.MarkupInstaller
-// @purpose: Verifies declarative installer.manifest.json schema v2 loading, layout/profile/tooltip wiring, and HKCU\Software\StreamItAll\LastInstallBaseDir precedence & isolation.
-// @depends-on: System, System.Collections.Generic, System.Diagnostics, System.IO, System.IO.Compression, System.Text, System.Threading.Tasks, Foundation.Core, Foundation.Installer, Xunit
+// @purpose: Verifies declarative installer.manifest.json schema v2 loading, layout/profile/tooltip wiring, and
+//           HKCU\Software\StreamItAll\LastInstallBaseDir precedence & isolation.
+// @depends-on: System, System.Collections.Generic, System.Diagnostics, System.IO, System.IO.Compression, System.Text,
+//              System.Threading, System.Threading.Tasks, Foundation.Core, Foundation.Installer, Xunit
 // @exports: FoundationMarkupInstallerTests
 
 using System;
@@ -89,7 +91,9 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
         Assert.False(merged.AllowAutoStart);
         Assert.Equal("multi-line", merged.LayoutMode);
 
-        InstallerThemeOptions theme = InstallerManifestStore.ToThemeOptions(manifest, Path.Combine(_tempDir, "install"));
+        InstallerThemeOptions theme = InstallerManifestStore.ToThemeOptions(
+            manifest,
+            Path.Combine(_tempDir, "install"));
         Assert.Equal("multi-line", theme.LayoutMode);
         Assert.Equal("custom", theme.DefaultProfileId);
 
@@ -121,15 +125,22 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(manifestDir, "installer.manifest.json"), manifestJson);
         Assert.NotNull(InstallerManifestStore.TryLoadFromDirectoryOrAssembly(manifestDir, null));
 
-        Assert.Throws<InvalidDataException>(() => InstallerManifestStore.LoadFromJson("{\"schemaVersion\":1,\"manifestType\":\"installer-manifest\",\"appId\":\"a\"}"));
-        Assert.Throws<InvalidDataException>(() => InstallerManifestStore.LoadFromJson("{\"schemaVersion\":2,\"manifestType\":\"installer-manifest\",\"appId\":\"a\",\"layoutMode\":\"grid\"}"));
+        Assert.Throws<InvalidDataException>(() => InstallerManifestStore.LoadFromJson(
+            """{"schemaVersion":1,"manifestType":"installer-manifest","appId":"a"}"""));
+        Assert.Throws<InvalidDataException>(() => InstallerManifestStore.LoadFromJson(
+            """{"schemaVersion":2,"manifestType":"installer-manifest","appId":"a","layoutMode":"grid"}"""));
 
-        InstallerMarkupManifest noLw = InstallerManifestStore.LoadFromJson("{\"schemaVersion\":2,\"manifestType\":\"installer-manifest\",\"appId\":\"a\",\"supportedProfiles\":[\"full\",\"custom\"],\"defaultProfile\":\"lightweight\"}");
+        const string noLwJson = """
+            {"schemaVersion":2,"manifestType":"installer-manifest","appId":"a",
+            "supportedProfiles":["full","custom"],"defaultProfile":"lightweight"}
+            """;
+        InstallerMarkupManifest noLw = InstallerManifestStore.LoadFromJson(noLwJson);
         Assert.Equal("full", noLw.DefaultProfile);
         SynchronizationContext? prevNoLwSyncCtx = SynchronizationContext.Current;
         try
         {
-            using var noLwWizard = new InstallerWizardForm(new InstallerEngine(InstallerManifestStore.ApplyToDescriptor(baseDesc, noLw), ctx), ctx);
+            var noLwDesc = InstallerManifestStore.ApplyToDescriptor(baseDesc, noLw);
+            using var noLwWizard = new InstallerWizardForm(new InstallerEngine(noLwDesc, ctx), ctx);
             Assert.Equal("full", noLwWizard.SelectedProfileId);
             Assert.True(noLwWizard.FullProfileRadioButton.Checked);
         }
@@ -159,17 +170,31 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
         var registry = new JsonHivePlatformRegistry(sandbox.RegistryHivePath!, sandboxRoot, sandbox.RegistryLockPath);
         string customBase = Path.Combine(dDrive, "CustomApps");
         Directory.CreateDirectory(customBase);
-        registry.SetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName, customBase);
+        registry.SetValue(
+            PlatformRegistryHive.CurrentUser,
+            InstallerEngine.SharedStreamItAllRegistrySubKey,
+            InstallerEngine.LastInstallBaseDirValueName,
+            customBase);
 
-        var descriptor = new InstallerAppDescriptor("DemoApp", "Demo App", "StreamItAll", "0.5.0", UmbrellaSubpath: @"StreamItAll\DemoApp");
+        var descriptor = new InstallerAppDescriptor(
+            "DemoApp",
+            "Demo App",
+            "StreamItAll",
+            "0.5.0",
+            UmbrellaSubpath: @"StreamItAll\DemoApp");
         var ctx = new InstallerRuntimeContext(null, null, null, false, "DEMOAPP", sandbox, registry);
         var engine = new InstallerEngine(descriptor, ctx);
 
-        Assert.Equal(Path.GetFullPath(Path.Combine(customBase, "StreamItAll", "DemoApp")), engine.ResolveDefaultInstallDirectory());
+        string expectedDefault = Path.GetFullPath(Path.Combine(customBase, "StreamItAll", "DemoApp"));
+        Assert.Equal(expectedDefault, engine.ResolveDefaultInstallDirectory());
 
         string existingUpgradeDir = Path.Combine(dDrive, "ExistingDir", "DemoApp");
         Directory.CreateDirectory(existingUpgradeDir);
-        registry.SetValue(PlatformRegistryHive.CurrentUser, descriptor.WindowsUninstallRegistrySubKey, "InstallLocation", existingUpgradeDir);
+        registry.SetValue(
+            PlatformRegistryHive.CurrentUser,
+            descriptor.WindowsUninstallRegistrySubKey,
+            "InstallLocation",
+            existingUpgradeDir);
         Assert.Equal(Path.GetFullPath(existingUpgradeDir), engine.ResolveDefaultInstallDirectory());
         registry.DeleteSubKeyTree(PlatformRegistryHive.CurrentUser, descriptor.WindowsUninstallRegistrySubKey);
 
@@ -182,40 +207,102 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
         }
 
         string chosenInstallDir = Path.Combine(dDrive, "NewVaultBase", "StreamItAll", "DemoApp");
-        var installRes = await engine.InstallAsync(new InstallerInstallOptions(ExplicitInstallDir: chosenInstallDir, CreateShortcuts: false, ExternalPayloadPath: payloadPath));
+        var installRes = await engine.InstallAsync(new InstallerInstallOptions(
+            ExplicitInstallDir: chosenInstallDir,
+            CreateShortcuts: false,
+            ExternalPayloadPath: payloadPath));
         Assert.True(installRes.Success);
         Assert.Equal(
             Path.GetFullPath(Path.Combine(dDrive, "NewVaultBase")),
-            registry.GetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName)?.AsString());
+            registry.GetValue(
+                PlatformRegistryHive.CurrentUser,
+                InstallerEngine.SharedStreamItAllRegistrySubKey,
+                InstallerEngine.LastInstallBaseDirValueName)?.AsString());
 
-        var stage1Ctx = new InstallerRuntimeContext(Path.Combine(_tempDir, "stage1"), null, null, false, "DEMOAPP", null, registry);
-        Assert.False(InstallerEngine.TrySaveLastInstallBaseDir(registry, Path.Combine(dDrive, "IgnoredBase", "StreamItAll", "DemoApp"), @"StreamItAll\DemoApp", SandboxResolution.Inactive, stage1Ctx.ShouldSuppressHostMutations));
+        var stage1Ctx = new InstallerRuntimeContext(
+            Path.Combine(_tempDir, "stage1"),
+            null,
+            null,
+            false,
+            "DEMOAPP",
+            null,
+            registry);
+        Assert.False(InstallerEngine.TrySaveLastInstallBaseDir(
+            registry,
+            Path.Combine(dDrive, "IgnoredBase", "StreamItAll", "DemoApp"),
+            @"StreamItAll\DemoApp",
+            SandboxResolution.Inactive,
+            stage1Ctx.ShouldSuppressHostMutations));
 
-        Assert.False(InstallerEngine.TryValidateLastInstallBaseDir(Path.Combine(Path.GetTempPath(), "TempInstallBase"), SandboxResolution.Inactive, out _));
+        var payloadOpts = new StandardInstallerPayloadOptions("", "DEMO_PAYLOAD_URL", false);
+        var testAsm = typeof(FoundationMarkupInstallerTests).Assembly;
+        Assert.Equal(2, StandardInstallerHost.RunWithPayloadOverrides(
+            descriptor,
+            ["--payload-url", "--silent"],
+            testAsm,
+            payloadOpts));
+        Assert.Equal(2, StandardInstallerHost.RunWithPayloadOverrides(
+            descriptor,
+            ["--payload-url=--silent"],
+            testAsm,
+            payloadOpts));
+
+        string tempInstallBase = Path.Combine(Path.GetTempPath(), "TempInstallBase");
+        Assert.False(InstallerEngine.TryValidateLastInstallBaseDir(tempInstallBase, SandboxResolution.Inactive, out _));
         Assert.False(InstallerEngine.TryValidateLastInstallBaseDir(@"C:\", SandboxResolution.Inactive, out _));
         Assert.False(InstallerEngine.TryValidateLastInstallBaseDir("D:", SandboxResolution.Inactive, out _));
-        Assert.False(InstallerEngine.TrySaveLastInstallBaseDir(registry, @"D:\DemoApp", @"StreamItAll\DemoApp", SandboxResolution.Inactive, false));
+        Assert.False(InstallerEngine.TrySaveLastInstallBaseDir(
+            registry,
+            @"D:\DemoApp",
+            @"StreamItAll\DemoApp",
+            SandboxResolution.Inactive,
+            false));
 
         string? prevIso = Environment.GetEnvironmentVariable("APP_ISOLATED_TEST");
         try
         {
             Environment.SetEnvironmentVariable("APP_ISOLATED_TEST", "1");
-            var isoCtx = new InstallerRuntimeContext(Path.Combine(_tempDir, "iso-e2e"), null, null, false, "DEMOAPP", null, null);
+            var isoCtx = new InstallerRuntimeContext(
+                Path.Combine(_tempDir, "iso-e2e"),
+                null,
+                null,
+                false,
+                "DEMOAPP",
+                null,
+                null);
             var isoEng = new InstallerEngine(descriptor, isoCtx);
-            string preVal = registry.GetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName)?.AsString() ?? string.Empty;
-            var isoRes = await isoEng.InstallAsync(new InstallerInstallOptions(CreateShortcuts: false, ExternalPayloadPath: payloadPath));
+            string preVal = registry.GetValue(
+                PlatformRegistryHive.CurrentUser,
+                InstallerEngine.SharedStreamItAllRegistrySubKey,
+                InstallerEngine.LastInstallBaseDirValueName)?.AsString() ?? string.Empty;
+            var isoRes = await isoEng.InstallAsync(new InstallerInstallOptions(
+                CreateShortcuts: false,
+                ExternalPayloadPath: payloadPath));
             Assert.True(isoRes.Success);
-            Assert.Equal(preVal, registry.GetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName)?.AsString());
+            Assert.Equal(
+                preVal,
+                registry.GetValue(
+                    PlatformRegistryHive.CurrentUser,
+                    InstallerEngine.SharedStreamItAllRegistrySubKey,
+                    InstallerEngine.LastInstallBaseDirValueName)?.AsString());
         }
-        finally { Environment.SetEnvironmentVariable("APP_ISOLATED_TEST", prevIso); }
+        finally
+        {
+            Environment.SetEnvironmentVariable("APP_ISOLATED_TEST", prevIso);
+        }
 
         if (OperatingSystem.IsWindows())
         {
             string targetDir = Path.Combine(dDrive, "JunctionTarget");
             string junctionDir = Path.Combine(dDrive, "JunctionBase");
             Directory.CreateDirectory(targetDir);
-            using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionDir}\" \"{targetDir}\"") { CreateNoWindow = true, UseShellExecute = false })!;
-            p.WaitForExit(5000);
+            var startInfo = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionDir}\" \"{targetDir}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            using var process = Process.Start(startInfo)!;
+            process.WaitForExit(5000);
             if (Directory.Exists(junctionDir))
             {
                 _junctions.Add(junctionDir);
@@ -228,19 +315,27 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
     public void MarkupManifest_PrefersSuiteId_WithLegacySuiteNameFallback()
     {
         InstallerMarkupManifest suiteIdOnly = InstallerManifestStore.LoadFromJson(
-            "{\"schemaVersion\":2,\"manifestType\":\"installer-manifest\",\"appId\":\"reengine\",\"suiteId\":\"reEngine\"}");
+            """{"schemaVersion":2,"manifestType":"installer-manifest","appId":"reengine","suiteId":"reEngine"}""");
         Assert.Equal("reEngine", suiteIdOnly.ResolveEffectiveSuiteId());
         Assert.Equal("reEngine", InstallerManifestStore.ToThemeOptions(suiteIdOnly).SuiteName);
 
         InstallerMarkupManifest legacySuiteNameOnly = InstallerManifestStore.LoadFromJson(
-            "{\"schemaVersion\":2,\"manifestType\":\"installer-manifest\",\"appId\":\"reengine\",\"suiteName\":\"reEngine\"}");
+            """{"schemaVersion":2,"manifestType":"installer-manifest","appId":"reengine","suiteName":"reEngine"}""");
         Assert.Equal("reEngine", legacySuiteNameOnly.ResolveEffectiveSuiteId());
         Assert.Equal("reEngine", InstallerManifestStore.ToThemeOptions(legacySuiteNameOnly).SuiteName);
 
-        InstallerMarkupManifest bothPresent = InstallerManifestStore.LoadFromJson(
-            "{\"schemaVersion\":2,\"manifestType\":\"installer-manifest\",\"appId\":\"reengine\",\"suiteId\":\"reEngine\",\"suiteName\":\"LegacySuite\"}");
+        const string bothJson = """
+            {"schemaVersion":2,"manifestType":"installer-manifest","appId":"reengine",
+            "suiteId":"reEngine","suiteName":"LegacySuite"}
+            """;
+        InstallerMarkupManifest bothPresent = InstallerManifestStore.LoadFromJson(bothJson);
         Assert.Equal("reEngine", bothPresent.ResolveEffectiveSuiteId());
-        var baseDesc = new InstallerAppDescriptor("reEngine", "reEngine", "StreamItAll", "0.3.0", SuiteName: "OldSuite");
+        var baseDesc = new InstallerAppDescriptor(
+            "reEngine",
+            "reEngine",
+            "StreamItAll",
+            "0.3.0",
+            SuiteName: "OldSuite");
         Assert.Equal("reEngine", InstallerManifestStore.ApplyToDescriptor(baseDesc, bothPresent).SuiteName);
         Assert.Equal("reEngine", InstallerManifestStore.ToThemeOptions(bothPresent).SuiteName);
     }
@@ -249,8 +344,14 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
     public void UmbrellaSubpath_And_LastInstallBaseDir_PreventVersionLeafDoubling_And_SelfHealPoisonedRegistry()
     {
         const string versionedUmbrella = @"StreamItAll\reEngine\engines\reSlate\v0.3.0-hf.1";
-        var desc = new InstallerAppDescriptor("reSlate", "reSlate", "StreamItAll", "0.3.0-hf.1", UmbrellaSubpath: versionedUmbrella);
-        Assert.Equal(Path.Combine("StreamItAll", "reEngine", "engines", "reSlate", "v0.3.0-hf.1"), desc.GetEffectiveUmbrellaSubpath());
+        var desc = new InstallerAppDescriptor(
+            "reSlate",
+            "reSlate",
+            "StreamItAll",
+            "0.3.0-hf.1",
+            UmbrellaSubpath: versionedUmbrella);
+        string expectedUmbrella = Path.Combine("StreamItAll", "reEngine", "engines", "reSlate", "v0.3.0-hf.1");
+        Assert.Equal(expectedUmbrella, desc.GetEffectiveUmbrellaSubpath());
 
         var theme = new InstallerThemeOptions
         {
@@ -260,9 +361,16 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
             DefaultInstallDir = _tempDir,
             UmbrellaSubpath = versionedUmbrella
         };
-        Assert.Equal(Path.Combine("StreamItAll", "reEngine", "engines", "reSlate", "v0.3.0-hf.1"), theme.GetEffectiveUmbrellaSubpath());
-        var customDesc = new InstallerAppDescriptor("CustomApp", "Custom App", "StreamItAll", "0.5.2", UmbrellaSubpath: @"CustomStudio\CustomSuite");
-        Assert.Equal(Path.Combine("CustomStudio", "CustomSuite", "CustomApp"), customDesc.GetEffectiveUmbrellaSubpath());
+        Assert.Equal(expectedUmbrella, theme.GetEffectiveUmbrellaSubpath());
+        var customDesc = new InstallerAppDescriptor(
+            "CustomApp",
+            "Custom App",
+            "StreamItAll",
+            "0.5.2",
+            UmbrellaSubpath: @"CustomStudio\CustomSuite");
+        Assert.Equal(
+            Path.Combine("CustomStudio", "CustomSuite", "CustomApp"),
+            customDesc.GetEffectiveUmbrellaSubpath());
 
         string sbxRoot = Path.Combine(_tempDir, "sbx2");
         string cDrive = Path.Combine(sbxRoot, "C");
@@ -279,27 +387,74 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
 
         string cleanGamesMisc = Path.Combine(dDrive, "Games", "Misc");
         Directory.CreateDirectory(cleanGamesMisc);
-        string reSlateInstallDir = Path.Combine(cleanGamesMisc, "StreamItAll", "reEngine", "engines", "reSlate", "v0.3.0-hf.1");
-        Assert.Equal(Path.GetFullPath(cleanGamesMisc), InstallerEngine.ExtractInstallBaseDirectory(reSlateInstallDir, versionedUmbrella));
-        Assert.Equal(Path.GetFullPath(cleanGamesMisc), InstallerEngine.ExtractInstallBaseDirectory(reSlateInstallDir, @"StreamItAll\reEngine\engines\reSlate"));
-        Assert.True(InstallerEngine.TrySaveLastInstallBaseDir(reg, reSlateInstallDir, versionedUmbrella, sandbox, false));
-        Assert.Equal(Path.GetFullPath(cleanGamesMisc), reg.GetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName)?.AsString());
+        string reSlateInstallDir = Path.Combine(
+            cleanGamesMisc,
+            "StreamItAll",
+            "reEngine",
+            "engines",
+            "reSlate",
+            "v0.3.0-hf.1");
+        Assert.Equal(
+            Path.GetFullPath(cleanGamesMisc),
+            InstallerEngine.ExtractInstallBaseDirectory(reSlateInstallDir, versionedUmbrella));
+        Assert.Equal(
+            Path.GetFullPath(cleanGamesMisc),
+            InstallerEngine.ExtractInstallBaseDirectory(reSlateInstallDir, @"StreamItAll\reEngine\engines\reSlate"));
+        Assert.True(InstallerEngine.TrySaveLastInstallBaseDir(
+            reg,
+            reSlateInstallDir,
+            versionedUmbrella,
+            sandbox,
+            false));
+        Assert.Equal(
+            Path.GetFullPath(cleanGamesMisc),
+            reg.GetValue(
+                PlatformRegistryHive.CurrentUser,
+                InstallerEngine.SharedStreamItAllRegistrySubKey,
+                InstallerEngine.LastInstallBaseDirValueName)?.AsString());
 
         string poisonedBase = Path.Combine(cleanGamesMisc, "StreamItAll", "reEngine", "engines", "reSlate");
-        reg.SetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName, poisonedBase);
-        Assert.True(InstallerEngine.TryResolveSuggestedInstallDirFromHistory(reg, @"StreamItAll\reEngine\games\MeadowValley-BackToEarth-SlateOne-04", sandbox, out string suggested));
-        Assert.Equal(Path.GetFullPath(Path.Combine(cleanGamesMisc, "StreamItAll", "reEngine", "games", "MeadowValley-BackToEarth-SlateOne-04")), suggested);
+        reg.SetValue(
+            PlatformRegistryHive.CurrentUser,
+            InstallerEngine.SharedStreamItAllRegistrySubKey,
+            InstallerEngine.LastInstallBaseDirValueName,
+            poisonedBase);
+        const string meadowUmbrella = @"StreamItAll\reEngine\games\MeadowValley-BackToEarth-SlateOne-04";
+        Assert.True(InstallerEngine.TryResolveSuggestedInstallDirFromHistory(
+            reg,
+            meadowUmbrella,
+            sandbox,
+            out string suggested));
+        string expectedSuggested = Path.GetFullPath(Path.Combine(
+            cleanGamesMisc,
+            "StreamItAll",
+            "reEngine",
+            "games",
+            "MeadowValley-BackToEarth-SlateOne-04"));
+        Assert.Equal(expectedSuggested, suggested);
 
         Assert.True(InstallerEngine.TryValidateLastInstallBaseDir(cleanGamesMisc, sandbox, out _));
-        Assert.False(InstallerEngine.TryValidateLastInstallBaseDir(Path.Combine(dDrive, "Custom", "engines", "reSlate"), sandbox, out _));
+        Assert.False(InstallerEngine.TryValidateLastInstallBaseDir(
+            Path.Combine(dDrive, "Custom", "engines", "reSlate"),
+            sandbox,
+            out _));
         Assert.False(InstallerEngine.TryResolveSuggestedInstallDirFromHistory(
             regWith(dDrive, sbxRoot, reg, Path.Combine(dDrive, "StreamItAll", "reEngine", "engines", "reSlate")),
             @"StreamItAll\reEngine\games\Demo", sandbox, out _));
 
-        static IPlatformRegistry regWith(string dDrivePath, string rootPath, JsonHivePlatformRegistry targetReg, string value)
+        static IPlatformRegistry regWith(
+            string dDrivePath,
+            string rootPath,
+            JsonHivePlatformRegistry targetReg,
+            string value)
         {
-            _ = dDrivePath; _ = rootPath;
-            targetReg.SetValue(PlatformRegistryHive.CurrentUser, InstallerEngine.SharedStreamItAllRegistrySubKey, InstallerEngine.LastInstallBaseDirValueName, value);
+            _ = dDrivePath;
+            _ = rootPath;
+            targetReg.SetValue(
+                PlatformRegistryHive.CurrentUser,
+                InstallerEngine.SharedStreamItAllRegistrySubKey,
+                InstallerEngine.LastInstallBaseDirValueName,
+                value);
             return targetReg;
         }
     }
@@ -307,7 +462,26 @@ public sealed class FoundationMarkupInstallerTests : IDisposable
     public void Dispose()
     {
         foreach (string j in _junctions)
-            try { if (Directory.Exists(j)) Directory.Delete(j, recursive: false); } catch (Exception ex) { _ = ex; /* junction cleanup */ }
-        try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true); } catch (Exception ex) { _ = ex; /* temp cleanup */ }
+        {
+            try
+            {
+                if (Directory.Exists(j))
+                    Directory.Delete(j, recursive: false);
+            }
+            catch (Exception ex)
+            {
+                _ = ex; // junction cleanup
+            }
+        }
+
+        try
+        {
+            if (Directory.Exists(_tempDir))
+                Directory.Delete(_tempDir, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            _ = ex; // temp cleanup
+        }
     }
 }

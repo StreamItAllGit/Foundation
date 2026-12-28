@@ -1,22 +1,29 @@
 # @module: foundation_core.sidecars
-# @purpose: Pure-stdlib Standard 44 streaming CRC32/MD5/SHA1/SHA256 hashing, .hash v1 sidecars, .archive_hashes.json atomic store, and .hklock re-exports.
-# @depends-on: contextlib, dataclasses, datetime, enum, hashlib, json, os, pathlib, threading, typing, zlib, .sidecars_locks
-# @exports: HashFilePlacement, FileHashDigest, HashSidecarEntry, HashSidecarDocument, compute_crc32_hex, compute_file_hashes, get_hash_sidecar_path, normalize_relative_paths_stripping_single_wrapper, compute_composite_folder_sha1, format_hash_sidecar, parse_hash_sidecar, read_hash_sidecar, write_hash_sidecar_atomic, read_archive_hashes_json, write_archive_hashes_json_atomic, is_temporary_or_partial_filename, is_active_foreign_hklock, has_active_foreign_lock_in_directory, try_acquire_directory_hklock, release_directory_hklock, DirectoryHkLock
+# @purpose: Streaming CRC32/MD5/SHA1/SHA256 hashing, .hash v1 sidecars, .archive_hashes.json atomic store,
+#           and .hklock re-exports.
+# @depends-on: collections.abc, dataclasses, datetime, enum, hashlib, os, pathlib, stat, typing, zlib, ._io,
+#              .sidecars_locks
+# @exports: DirectoryHkLock, FileHashDigest, HashFilePlacement, HashSidecarDocument, HashSidecarEntry,
+#           compute_composite_folder_sha1, compute_crc32_hex, compute_file_hashes, format_hash_sidecar,
+#           get_hash_sidecar_path, has_active_foreign_lock_in_directory, is_active_foreign_hklock,
+#           is_temporary_or_partial_filename, normalize_relative_paths_stripping_single_wrapper,
+#           parse_hash_sidecar, read_archive_hashes_json, read_hash_sidecar, release_directory_hklock,
+#           try_acquire_directory_hklock, write_archive_hashes_json_atomic, write_hash_sidecar_atomic
 
 from __future__ import annotations
 
-from contextlib import suppress
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import IntEnum
 import hashlib
-import json
 import os
-from pathlib import Path
-import threading
-from typing import Any, Iterable, Mapping, Sequence
+import stat
 import zlib
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import IntEnum
+from pathlib import Path
+from typing import Any
 
+from ._io import atomic_write_json, atomic_write_text, try_read_json_dict
 from .sidecars_locks import (
     DirectoryHkLock,
     has_active_foreign_lock_in_directory,
@@ -29,7 +36,14 @@ from .sidecars_locks import (
 RESERVED_CONSOLE_WRAPPER_FOLDERS: frozenset[str] = frozenset(
     {"PS3_GAME", "sce_sys", "code", "content", "meta", "romfs", "exefs", "BDMV", "VIDEO_TS"}
 )
+_RESERVED_WRAPPER_FOLDERS_LOWER: frozenset[str] = frozenset(
+    folder.lower() for folder in RESERVED_CONSOLE_WRAPPER_FOLDERS
+)
 _ARCHIVE_EXTENSIONS: frozenset[str] = frozenset({".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2"})
+_READ_NOFOLLOW_FLAGS: int = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+_MAX_SIDECAR_BYTES: int = 64 * 1024 * 1024
+_FORBIDDEN_FIELD_CHARS: frozenset[str] = frozenset("\x00\r\n|")
+_FORBIDDEN_HEADER_CHARS: frozenset[str] = frozenset("\x00\r\n")
 
 
 class HashFilePlacement(IntEnum):
@@ -73,79 +87,229 @@ class HashSidecarDocument:
     files: list[HashSidecarEntry] = field(default_factory=list)
 
 
+def _validate_chunk_size(chunk_size: int) -> int:
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+        raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}.")
+
+    return chunk_size
+
+
+def _assert_regular_mode(mode: int, target_path: Path) -> None:
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"Expected a regular file, got '{target_path}'.")
+
+
+def _has_windows_drive_prefix(path_text: str) -> bool:
+    return len(path_text) >= 2 and path_text[0].isascii() and path_text[0].isalpha() and path_text[1] == ":"
+
+
+def _is_safe_relative_path(relative_path: str) -> bool:
+    if not relative_path or any(character in _FORBIDDEN_FIELD_CHARS for character in relative_path):
+        return False
+
+    if relative_path.startswith(("/", "\\")):
+        return False
+
+    normalized_path = relative_path.replace("\\", "/")
+    if _has_windows_drive_prefix(normalized_path):
+        return False
+
+    segments = normalized_path.split("/")
+    return ".." not in segments and not all(segment in ("", ".") for segment in segments)
+
+
+def _validate_text_field(value: str, field_name: str, *, allow_pipe: bool = False) -> str:
+    forbidden_chars = _FORBIDDEN_HEADER_CHARS if allow_pipe else _FORBIDDEN_FIELD_CHARS
+    if any(character in forbidden_chars for character in value):
+        raise ValueError(f"{field_name} contains forbidden control or delimiter characters.")
+
+    return value
+
+
+def _validate_non_negative_size(size: int, field_name: str) -> int:
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer, got {size!r}.")
+
+    return size
+
+
+def _parse_non_negative_int(raw_value: str) -> int | None:
+    stripped_value = raw_value.strip()
+    if stripped_value.isascii() and stripped_value.isdigit():
+        return int(stripped_value)
+
+    return None
+
+
+def _parse_entry_size(raw_size: str) -> tuple[bool, int]:
+    if not raw_size:
+        return (True, 0)
+
+    parsed_size = _parse_non_negative_int(raw_size)
+    return (parsed_size is not None, parsed_size if parsed_size is not None else 0)
+
+
+def _parse_pipe_fields(line: str) -> dict[str, str]:
+    parsed_fields: dict[str, str] = {}
+    for raw_segment in line.split("|"):
+        segment = raw_segment.strip()
+        colon_index = segment.find(":")
+        if colon_index <= 0:
+            continue
+
+        field_key = segment[:colon_index].strip().lower()
+        field_value = segment[colon_index + 1 :].strip()
+        if field_key not in parsed_fields:
+            parsed_fields[field_key] = field_value
+
+    return parsed_fields
+
+
+def _read_regular_text_nofollow(
+    path: Path,
+    *,
+    encoding: str = "utf-8-sig",
+    max_bytes: int = _MAX_SIDECAR_BYTES,
+) -> str | None:
+    try:
+        link_stat = os.lstat(path)
+        if not stat.S_ISREG(link_stat.st_mode):
+            return None
+
+        descriptor = os.open(path, _READ_NOFOLLOW_FLAGS)
+    except (OSError, ValueError):
+        return None
+
+    try:
+        stream = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+    try:
+        with stream:
+            file_stat = os.fstat(stream.fileno())
+            if not stat.S_ISREG(file_stat.st_mode) or (
+                file_stat.st_ino != 0
+                and link_stat.st_ino != 0
+                and (file_stat.st_ino != link_stat.st_ino or file_stat.st_dev != link_stat.st_dev)
+            ):
+                return None
+
+            raw_bytes = stream.read(max_bytes + 1)
+    except OSError:
+        return None
+
+    if len(raw_bytes) > max_bytes:
+        return None
+
+    try:
+        return raw_bytes.decode(encoding)
+    except UnicodeDecodeError:
+        return None
+
+
 def compute_crc32_hex(file_path: str | Path, chunk_size: int = 65536) -> str:
-    """Computes uppercase 8-character CRC32 hex digest for a file without loading it fully into RAM."""
-    crc = 0
-    with Path(file_path).open("rb") as fh:
-        while chunk := fh.read(chunk_size):
-            crc = zlib.crc32(chunk, crc)
-    return f"{crc & 0xFFFFFFFF:08X}"
+    resolved_chunk_size = _validate_chunk_size(chunk_size)
+    target_path = Path(file_path)
+    _assert_regular_mode(os.stat(target_path).st_mode, target_path)
+    crc32_value = 0
+    with target_path.open("rb") as stream:
+        _assert_regular_mode(os.fstat(stream.fileno()).st_mode, target_path)
+        while chunk := stream.read(resolved_chunk_size):
+            crc32_value = zlib.crc32(chunk, crc32_value)
+
+    return f"{crc32_value & 0xFFFFFFFF:08X}"
 
 
 def compute_file_hashes(file_path: str | Path, chunk_size: int = 65536) -> FileHashDigest:
-    """Computes size, CRC32, MD5, SHA1, and SHA256 in a single streaming read pass."""
-    crc = 0
-    md5_h = hashlib.md5()
-    sha1_h = hashlib.sha1()
-    sha256_h = hashlib.sha256()
-    total = 0
-    with Path(file_path).open("rb") as fh:
-        while chunk := fh.read(chunk_size):
-            total += len(chunk)
-            crc = zlib.crc32(chunk, crc)
-            md5_h.update(chunk)
-            sha1_h.update(chunk)
-            sha256_h.update(chunk)
+    resolved_chunk_size = _validate_chunk_size(chunk_size)
+    target_path = Path(file_path)
+    _assert_regular_mode(os.stat(target_path).st_mode, target_path)
+    crc32_value = 0
+    md5_hasher = hashlib.md5(usedforsecurity=False)
+    sha1_hasher = hashlib.sha1(usedforsecurity=False)
+    sha256_hasher = hashlib.sha256()
+    total_bytes = 0
+    with target_path.open("rb") as stream:
+        _assert_regular_mode(os.fstat(stream.fileno()).st_mode, target_path)
+        while chunk := stream.read(resolved_chunk_size):
+            total_bytes += len(chunk)
+            crc32_value = zlib.crc32(chunk, crc32_value)
+            md5_hasher.update(chunk)
+            sha1_hasher.update(chunk)
+            sha256_hasher.update(chunk)
+
     return FileHashDigest(
-        size_bytes=total,
-        crc32=f"{crc & 0xFFFFFFFF:08X}",
-        md5=md5_h.hexdigest().upper(),
-        sha1=sha1_h.hexdigest().upper(),
-        sha256=sha256_h.hexdigest().upper(),
+        size_bytes=total_bytes,
+        crc32=f"{crc32_value & 0xFFFFFFFF:08X}",
+        md5=md5_hasher.hexdigest().upper(),
+        sha1=sha1_hasher.hexdigest().upper(),
+        sha256=sha256_hasher.hexdigest().upper(),
     )
 
 
 def get_hash_sidecar_path(target_path: str | Path) -> Path:
-    return Path(f"{os.fspath(target_path)}.hash")
+    raw_path = os.fspath(target_path)
+    if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path:
+        raise ValueError(f"Invalid sidecar target path: {target_path!r}.")
+
+    return Path(f"{raw_path}.hash")
 
 
 def normalize_relative_paths_stripping_single_wrapper(entries: Sequence[HashSidecarEntry]) -> list[HashSidecarEntry]:
     if not entries:
         return []
-    normalized = [
-        HashSidecarEntry(e.relative_path.replace("\\", "/").lstrip("/"), e.size, e.crc32, e.md5, e.sha1)
-        for e in entries
+
+    normalized_entries = [
+        HashSidecarEntry(
+            entry.relative_path.replace("\\", "/").lstrip("/"),
+            entry.size,
+            entry.crc32,
+            entry.md5,
+            entry.sha1,
+        )
+        for entry in entries
     ]
-    reserved_lower = {r.lower() for r in RESERVED_CONSOLE_WRAPPER_FOLDERS}
     shared_wrapper: str | None = None
-    for item in normalized:
-        slash_idx = item.relative_path.find("/")
-        if slash_idx <= 0 or slash_idx == len(item.relative_path) - 1:
-            return normalized
-        seg0 = item.relative_path[:slash_idx]
-        low = seg0.lower()
-        if low in reserved_lower or low.startswith(("disc ", "disk ", "cd")):
-            return normalized
+    for entry in normalized_entries:
+        slash_index = entry.relative_path.find("/")
+        if slash_index <= 0 or slash_index == len(entry.relative_path) - 1:
+            return normalized_entries
+
+        first_segment = entry.relative_path[:slash_index]
+        lower_segment = first_segment.lower()
+        if (
+            first_segment in (".", "..")
+            or _has_windows_drive_prefix(first_segment)
+            or lower_segment in _RESERVED_WRAPPER_FOLDERS_LOWER
+            or lower_segment.startswith(("disc ", "disk ", "cd"))
+        ):
+            return normalized_entries
+
         if shared_wrapper is None:
-            shared_wrapper = seg0
-        elif shared_wrapper.lower() != low:
-            return normalized
+            shared_wrapper = first_segment
+        elif shared_wrapper.lower() != lower_segment:
+            return normalized_entries
+
     if not shared_wrapper:
-        return normalized
-    prefix_len = len(shared_wrapper) + 1
+        return normalized_entries
+
+    prefix_length = len(shared_wrapper) + 1
     return [
-        HashSidecarEntry(item.relative_path[prefix_len:], item.size, item.crc32, item.md5, item.sha1)
-        for item in normalized
+        HashSidecarEntry(entry.relative_path[prefix_length:], entry.size, entry.crc32, entry.md5, entry.sha1)
+        for entry in normalized_entries
     ]
 
 
 def compute_composite_folder_sha1(entries: Iterable[HashSidecarEntry]) -> str:
-    sorted_items = sorted(entries, key=lambda x: x.relative_path.replace("\\", "/").lower())
-    lines = "".join(
-        f"{item.relative_path.replace('\\', '/')}|{item.size}|{item.crc32.upper()}\n"
-        for item in sorted_items
-    )
-    return hashlib.sha1(lines.encode("utf-8")).hexdigest().upper()
+    sorted_entries = sorted(entries, key=lambda entry: entry.relative_path.replace("\\", "/").lower())
+    manifest_lines = []
+    for entry in sorted_entries:
+        normalized_path = entry.relative_path.replace("\\", "/")
+        manifest_lines.append(f"{normalized_path}|{entry.size}|{entry.crc32.upper()}\n")
+
+    return hashlib.sha1("".join(manifest_lines).encode("utf-8"), usedforsecurity=False).hexdigest().upper()
 
 
 def format_hash_sidecar(
@@ -155,171 +319,199 @@ def format_hash_sidecar(
     composite_sha1: str | None = None,
     container: tuple[str, int, str, str, str] | None = None,
 ) -> str:
-    generated = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _validate_text_field(title, "title", allow_pipe=True)
+    if composite_sha1 is not None:
+        _validate_text_field(composite_sha1, "composite_sha1")
+
+    generated_at_utc = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if composite_sha1 and composite_sha1.strip():
-        total_size = sum(e.size for e in entries)
-        out = [
+        clean_composite_sha1 = composite_sha1.strip().upper()
+        total_size = sum(_validate_non_negative_size(entry.size, "entry.size") for entry in entries)
+        lines = [
             "# Housekeeping Folder Composite Checksum",
             "# SchemaVersion: 1",
             f"# Folder: {title}",
             f"# TotalFiles: {len(entries)}",
-            f"# Generated: {generated}",
+            f"# Generated: {generated_at_utc}",
             "",
             f"TOTAL_FILES: {len(entries)}",
             f"TOTAL_SIZE: {total_size}",
-            f"COMPOSITE_SHA1: {composite_sha1.strip().upper()}",
+            f"COMPOSITE_SHA1: {clean_composite_sha1}",
         ]
-        for e in sorted(entries, key=lambda x: x.relative_path.replace("\\", "/").lower()):
-            rel = e.relative_path.replace("\\", "/")
-            out.append(f"ENTRY: {rel} | SIZE: {e.size} | CRC32: {e.crc32.upper()}")
-        return "\n".join(out) + "\n"
+        sorted_entries = sorted(entries, key=lambda entry: entry.relative_path.replace("\\", "/").lower())
+        for entry in sorted_entries:
+            normalized_path = _validate_text_field(entry.relative_path.replace("\\", "/"), "entry.relative_path")
+            crc32_hex = _validate_text_field(entry.crc32.upper(), "entry.crc32")
+            lines.append(f"ENTRY: {normalized_path} | SIZE: {entry.size} | CRC32: {crc32_hex}")
 
-    norm = normalize_relative_paths_stripping_single_wrapper(entries) if len(entries) > 1 else list(entries)
-    out = [
+        return "\n".join(lines) + "\n"
+
+    normalized_entries = (
+        normalize_relative_paths_stripping_single_wrapper(entries) if len(entries) > 1 else list(entries)
+    )
+    lines = [
         "# Housekeeping Checksum Sidecar",
         "# SchemaVersion: 1",
         f"# Title: {title}",
     ]
-    if len(norm) > 1:
-        out.append(f"# TotalFiles: {len(norm)}")
+    if len(normalized_entries) > 1:
+        lines.append(f"# TotalFiles: {len(normalized_entries)}")
+
     if container is not None and container[4].strip():
-        cname, csz, ccrc, cmd5, csha1 = container
-        out.append(
-            f"# Container: {cname} | SIZE: {csz} | CRC32: {ccrc.upper()} | MD5: {cmd5.upper()} | SHA1: {csha1.upper()}"
+        container_name, container_size, container_crc32, container_md5, container_sha1 = container
+        clean_container_name = _validate_text_field(container_name, "container_file_name")
+        clean_container_size = _validate_non_negative_size(container_size, "container_size")
+        clean_container_crc32 = _validate_text_field(container_crc32.upper(), "container_crc32")
+        clean_container_md5 = _validate_text_field(container_md5.upper(), "container_md5")
+        clean_container_sha1 = _validate_text_field(container_sha1.upper(), "container_sha1")
+        lines.append(
+            f"# Container: {clean_container_name} | SIZE: {clean_container_size} | "
+            f"CRC32: {clean_container_crc32} | MD5: {clean_container_md5} | SHA1: {clean_container_sha1}"
         )
-    out.extend([f"# Generated: {generated}", ""])
-    for f in norm:
-        rel = f.relative_path.replace("\\", "/")
-        out.append(
-            f"FILE: {rel} | SIZE: {f.size} | CRC32: {f.crc32.upper()} | MD5: {f.md5.upper()} | SHA1: {f.sha1.upper()}"
+
+    lines.extend([f"# Generated: {generated_at_utc}", ""])
+    for entry in normalized_entries:
+        normalized_path = _validate_text_field(entry.relative_path.replace("\\", "/"), "entry.relative_path")
+        entry_size = _validate_non_negative_size(entry.size, "entry.size")
+        crc32_hex = _validate_text_field(entry.crc32.upper(), "entry.crc32")
+        md5_hex = _validate_text_field(entry.md5.upper(), "entry.md5")
+        sha1_hex = _validate_text_field(entry.sha1.upper(), "entry.sha1")
+        lines.append(
+            f"FILE: {normalized_path} | SIZE: {entry_size} | CRC32: {crc32_hex} | MD5: {md5_hex} | SHA1: {sha1_hex}"
         )
-    return "\n".join(out) + "\n"
+
+    return "\n".join(lines) + "\n"
 
 
 def parse_hash_sidecar(text: str, outer_name: str = "") -> HashSidecarDocument | None:
-    if not text or not text.strip():
+    if not isinstance(text, str):
         return None
-    doc = HashSidecarDocument()
-    outer_is_archive = Path(outer_name).suffix.lower() in _ARCHIVE_EXTENSIONS if outer_name else False
-    for raw in text.splitlines():
-        line = raw.strip()
+
+    cleaned_text = text.removeprefix("\ufeff")
+    if not cleaned_text or "\x00" in cleaned_text or not cleaned_text.strip():
+        return None
+
+    document = HashSidecarDocument()
+    normalized_outer_name = outer_name.replace("\\", "/") if outer_name else ""
+    outer_file_name = Path(normalized_outer_name).name.lower() if normalized_outer_name else ""
+    outer_is_archive = Path(normalized_outer_name).suffix.lower() in _ARCHIVE_EXTENSIONS if outer_file_name else False
+    for raw_line in cleaned_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.strip()
         if not line:
             continue
-        low = line.lower()
-        if low.startswith("# title:"):
-            doc.title = line[len("# Title:") :].strip()
-        elif low.startswith("# folder:"):
-            doc.title = line[len("# Folder:") :].strip()
-            doc.is_composite_folder = True
-        elif low.startswith("# totalfiles:") and doc.total_files_header <= 0:
-            with suppress(ValueError):
-                doc.total_files_header = int(line[len("# TotalFiles:") :].strip())
-        elif low.startswith("total_files:"):
-            with suppress(ValueError):
-                doc.total_files_header = int(line[len("TOTAL_FILES:") :].strip())
-                doc.is_composite_folder = True
-        elif low.startswith("total_size:"):
-            with suppress(ValueError):
-                doc.total_size_header = int(line[len("TOTAL_SIZE:") :].strip())
-                doc.is_composite_folder = True
-        elif low.startswith("# container:"):
-            for seg in (p.strip() for p in line.split("|")):
-                sl = seg.lower()
-                if sl.startswith("# container:"):
-                    doc.container_file_name = seg[len("# Container:") :].strip()
-                elif sl.startswith("size:"):
-                    with suppress(ValueError):
-                        doc.container_size = int(seg[len("SIZE:") :].strip())
-                elif sl.startswith("crc32:"):
-                    doc.container_crc32 = seg[len("CRC32:") :].strip().upper()
-                elif sl.startswith("md5:"):
-                    doc.container_md5 = seg[len("MD5:") :].strip().upper()
-                elif sl.startswith("sha1:"):
-                    doc.container_sha1 = seg[len("SHA1:") :].strip().upper()
-        elif low.startswith("composite_sha1:"):
-            doc.is_composite_folder = True
-            doc.composite_sha1 = line[len("COMPOSITE_SHA1:") :].strip().upper()
-        elif low.startswith("file:") or low.startswith("entry:"):
-            if low.startswith("entry:"):
-                doc.is_composite_folder = True
-            rel, crc, md5_h, sha1_h, sz = "", "", "", "", 0
-            for seg in (p.strip() for p in line.split("|")):
-                sl = seg.lower()
-                if sl.startswith("file:"):
-                    rel = seg[len("FILE:") :].strip()
-                elif sl.startswith("entry:"):
-                    rel = seg[len("ENTRY:") :].strip()
-                elif sl.startswith("size:"):
-                    with suppress(ValueError):
-                        sz = int(seg[len("SIZE:") :].strip())
-                elif sl.startswith("crc32:"):
-                    crc = seg[len("CRC32:") :].strip().upper()
-                elif sl.startswith("md5:"):
-                    md5_h = seg[len("MD5:") :].strip().upper()
-                elif sl.startswith("sha1:"):
-                    sha1_h = seg[len("SHA1:") :].strip().upper()
-            if rel:
-                doc.files.append(HashSidecarEntry(rel, sz, crc, md5_h, sha1_h))
 
-    if outer_is_archive and not doc.is_composite_folder and doc.files:
-        if any(
-            Path(f.relative_path).name.lower() == outer_name.lower()
-            or Path(f.relative_path).suffix.lower() in _ARCHIVE_EXTENSIONS
-            for f in doc.files
-        ):
-            doc.is_legacy_outer_archive_hash = True
-            if not doc.container_sha1 and len(doc.files) == 1:
-                f0 = doc.files[0]
-                doc.container_file_name = f0.relative_path
-                doc.container_size = f0.size
-                doc.container_crc32 = f0.crc32
-                doc.container_md5 = f0.md5
-                doc.container_sha1 = f0.sha1
-            doc.files.clear()
+        lower_line = line.lower()
+        if lower_line.startswith("# title:"):
+            document.title = line[len("# Title:") :].strip()
+        elif lower_line.startswith("# folder:"):
+            document.title = line[len("# Folder:") :].strip()
+            document.is_composite_folder = True
+        elif lower_line.startswith("# totalfiles:") and document.total_files_header <= 0:
+            parsed_total = _parse_non_negative_int(line[len("# TotalFiles:") :])
+            if parsed_total is not None:
+                document.total_files_header = parsed_total
+        elif lower_line.startswith("total_files:"):
+            document.is_composite_folder = True
+            parsed_total = _parse_non_negative_int(line[len("TOTAL_FILES:") :])
+            if parsed_total is not None:
+                document.total_files_header = parsed_total
+        elif lower_line.startswith("total_size:"):
+            document.is_composite_folder = True
+            parsed_total_size = _parse_non_negative_int(line[len("TOTAL_SIZE:") :])
+            if parsed_total_size is not None:
+                document.total_size_header = parsed_total_size
+        elif lower_line.startswith("# container:"):
+            fields = _parse_pipe_fields(line)
+            size_valid, container_size = _parse_entry_size(fields.get("size", ""))
+            if not size_valid:
+                return None
 
-    return doc if (doc.files or doc.composite_sha1 or doc.container_sha1) else None
+            document.container_file_name = fields.get("# container", "")
+            document.container_size = container_size
+            document.container_crc32 = fields.get("crc32", "").upper()
+            document.container_md5 = fields.get("md5", "").upper()
+            document.container_sha1 = fields.get("sha1", "").upper()
+        elif lower_line.startswith("composite_sha1:"):
+            document.is_composite_folder = True
+            document.composite_sha1 = line[len("COMPOSITE_SHA1:") :].strip().upper()
+        elif lower_line.startswith(("file:", "entry:")):
+            is_composite_entry = lower_line.startswith("entry:")
+            if is_composite_entry:
+                document.is_composite_folder = True
+
+            fields = _parse_pipe_fields(line)
+            relative_path = fields.get("entry" if is_composite_entry else "file", "")
+            if not relative_path:
+                continue
+
+            if not _is_safe_relative_path(relative_path):
+                return None
+
+            size_valid, entry_size = _parse_entry_size(fields.get("size", ""))
+            if not size_valid:
+                return None
+
+            document.files.append(
+                HashSidecarEntry(
+                    relative_path=relative_path,
+                    size=entry_size,
+                    crc32=fields.get("crc32", "").upper(),
+                    md5=fields.get("md5", "").upper(),
+                    sha1=fields.get("sha1", "").upper(),
+                )
+            )
+
+    if outer_is_archive and not document.is_composite_folder and len(document.files) == 1:
+        single_entry = document.files[0]
+        entry_path = Path(single_entry.relative_path.replace("\\", "/"))
+        if entry_path.name.lower() == outer_file_name or entry_path.suffix.lower() in _ARCHIVE_EXTENSIONS:
+            document.is_legacy_outer_archive_hash = True
+            if not document.container_sha1:
+                document.container_file_name = single_entry.relative_path
+                document.container_size = single_entry.size
+                document.container_crc32 = single_entry.crc32
+                document.container_md5 = single_entry.md5
+                document.container_sha1 = single_entry.sha1
+
+            document.files.clear()
+
+    has_payload = bool(document.files or document.composite_sha1 or document.container_sha1)
+    return document if has_payload else None
 
 
 def read_hash_sidecar(sidecar_path: str | Path, outer_name: str = "") -> HashSidecarDocument | None:
-    path = Path(sidecar_path)
-    if not path.is_file():
+    target_path = Path(sidecar_path)
+    content = _read_regular_text_nofollow(target_path)
+    if content is None:
         return None
-    target_outer = outer_name or (path.stem if path.suffix.lower() == ".hash" else path.name)
-    return parse_hash_sidecar(path.read_text(encoding="utf-8-sig"), target_outer)
 
-
-def _write_text_atomic(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-        return path
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
+    target_outer = outer_name or (target_path.stem if target_path.suffix.lower() == ".hash" else target_path.name)
+    return parse_hash_sidecar(content, target_outer)
 
 
 def write_hash_sidecar_atomic(sidecar_path: str | Path, content: str) -> Path:
-    return _write_text_atomic(Path(sidecar_path), content)
+    target_path = Path(sidecar_path)
+    atomic_write_text(target_path, content)
+    return target_path
 
 
 def read_archive_hashes_json(json_path: str | Path) -> dict[str, Any] | None:
-    path = Path(json_path)
-    if not path.is_file():
+    target_path = Path(json_path)
+    try:
+        link_stat = os.lstat(target_path)
+    except (OSError, ValueError):
         return None
-    with suppress(OSError, ValueError, TypeError):
-        loaded = json.loads(path.read_text(encoding="utf-8-sig"))
-        if isinstance(loaded, dict):
-            return loaded
-    return None
+
+    if not stat.S_ISREG(link_stat.st_mode):
+        return None
+
+    return try_read_json_dict(target_path)
 
 
 def write_archive_hashes_json_atomic(json_path: str | Path, payload: Mapping[str, Any]) -> Path:
-    return _write_text_atomic(Path(json_path), json.dumps(dict(payload), indent=2, ensure_ascii=False) + "\n")
+    target_path = Path(json_path)
+    atomic_write_json(target_path, dict(payload), indent=2, ensure_ascii=False)
+    return target_path
 
 
 __all__ = [

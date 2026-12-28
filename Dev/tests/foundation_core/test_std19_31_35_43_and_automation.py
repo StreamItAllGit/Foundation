@@ -1,29 +1,30 @@
 # @module: foundation_core.tests.test_std19_31_35_43_and_automation
-# @purpose: Pure-stdlib unittest suite verifying NeuroPlay v0.5.4 parity across cli.py, GranularSettingsStore (Std 19), SqliteSchemaMigrationRunner (Std 10), PidSentinelLock (Std 31), RollingLogSink/CrashDumper (Std 35/43), and AutomationLoopbackServer (Std 02/18/41).
-# @depends-on: hashlib, json, os, pathlib, sqlite3, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request
+# @purpose: Pure-stdlib unittest suite verifying NeuroPlay v0.5.4 parity across cli.py, GranularSettingsStore (Std 19),
+#           SqliteSchemaMigrationRunner (Std 10), PidSentinelLock (Std 31), RollingLogSink/CrashDumper (Std 35/43),
+#           and AutomationLoopbackServer (Std 02/18/41).
+# @depends-on: hashlib, json, os, pathlib, sqlite3, subprocess, sys, tempfile, time, unittest,
+#              urllib.error, urllib.request
 # @exports: TestFoundationCoreNeuroPlayParity
 
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import socket
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 DEV_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = DEV_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-import foundation_core  # noqa: E402
 from foundation_core import (  # noqa: E402
     AUTOMATION_DISABLED_EXIT_CODE,
     AutomationDisabledError,
@@ -48,7 +49,12 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
     def test_cli_subcommand_help_passthrough_and_std19_default_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            opts = parse_standard_cli_flags(["train", "--help", "--data-dir", str(root / "data")], default_root=root, app_name="NeuroPlay", app_version="0.1.1")
+            opts = parse_standard_cli_flags(
+                ["train", "--help", "--data-dir", str(root / "data")],
+                default_root=root,
+                app_name="NeuroPlay",
+                app_version="0.1.1",
+            )
             self.assertEqual(opts.data_dir, (root / "data").resolve())
             self.assertEqual(opts.config_path, (root / "data" / "config" / "settings.json").resolve())
             self.assertIn("train", opts.extra_args)
@@ -56,6 +62,7 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
 
             parent = build_standard_cli_parser(app_name="NeuroPlay", app_version="0.1.1", default_root=root)
             import argparse
+
             sub = argparse.ArgumentParser(parents=[parent])
             sub.add_argument("subcmd")
             ns = sub.parse_args(["sync", "--log-dir", str(root / "custom_logs")])
@@ -69,7 +76,10 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
             cfg_path = store.resolve_settings_path("settings.json")
             cfg_path.parent.mkdir(parents=True, exist_ok=True)
             cfg_path.write_text(
-                json.dumps({"schemaVersion": 1, "legacyLimit": 5, "futurePluginToggle": True, "nestedUnknown": {"x": 42}}, indent=2),
+                json.dumps(
+                    {"schemaVersion": 1, "legacyLimit": 5, "futurePluginToggle": True, "nestedUnknown": {"x": 42}},
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
 
@@ -124,15 +134,28 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
             db_path = root / "db" / "app.db"
             mig_dir = root / "migrations"
             mig_dir.mkdir(parents=True)
-            (mig_dir / "0001_init.sql").write_text("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n", encoding="utf-8")
-            (mig_dir / "0002_seed.sql").write_text("INSERT INTO items (id, name) VALUES (1, 'alpha');\n-- trailing comment after semicolon\n", encoding="utf-8")
-            (mig_dir / "0003_bad.sql").write_text("CREATE TABLE broken (id INTEGER PRIMARY KEY);\nINSERT INTO missing_table VALUES (1);\n", encoding="utf-8")
+            (mig_dir / "0001_init.sql").write_text(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n", encoding="utf-8"
+            )
+            (mig_dir / "0002_seed.sql").write_text(
+                "INSERT INTO items (id, name) VALUES (1, 'alpha');\n-- trailing comment after semicolon\n",
+                encoding="utf-8",
+            )
+            (mig_dir / "0003_bad.sql").write_text(
+                "CREATE TABLE broken (id INTEGER PRIMARY KEY);\nINSERT INTO missing_table VALUES (1);\n",
+                encoding="utf-8",
+            )
 
             # Bridge legacy _foundation_schema_migrations DB with user_version == 0
             legacy_conn = open_wal_sqlite(db_path)
             with legacy_conn:
-                legacy_conn.execute("CREATE TABLE _foundation_schema_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at_utc TEXT NOT NULL);")
-                legacy_conn.execute("INSERT INTO _foundation_schema_migrations VALUES (1, 'legacy', '2026-11-20T00:00:00Z');")
+                legacy_conn.execute(
+                    "CREATE TABLE _foundation_schema_migrations "
+                    "(version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at_utc TEXT NOT NULL);"
+                )
+                legacy_conn.execute(
+                    "INSERT INTO _foundation_schema_migrations VALUES (1, 'legacy', '2026-11-20T00:00:00Z');"
+                )
                 legacy_conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
             runner = SqliteSchemaMigrationRunner(legacy_conn)
             self.assertEqual(runner.current_version(), 1)
@@ -142,7 +165,9 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
                 runner.apply_sql_migrations(mig_dir)
             # Migration 2 committed atomically; failing migration 3 rolled back DDL + PRAGMA user_version
             self.assertEqual(legacy_conn.execute("PRAGMA user_version;").fetchone()[0], 2)
-            self.assertIsNone(legacy_conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broken';").fetchone())
+            self.assertIsNone(
+                legacy_conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='broken';").fetchone()
+            )
             self.assertEqual(legacy_conn.execute("SELECT name FROM items WHERE id=1;").fetchone()[0], "alpha")
 
             snap = vacuum_backup_sqlite(legacy_conn, root / "backup" / "snapshot.db")
@@ -177,16 +202,21 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
             finally:
                 lock.release()
 
-            # Legacy Standard 31 v1 aliases ("hostname", "ownerAppId") + bogus PID-reuse startTime mismatch -> auto-evict
+            # Legacy Std 31 v1 aliases ("hostname", "ownerAppId") + PID-reuse startTime mismatch -> auto-evict
             lock.lock_path.parent.mkdir(parents=True, exist_ok=True)
-            lock.lock_path.write_text(json.dumps({
-                "schemaVersion": 1,
-                "ownerAppId": "legacy-app",
-                "pid": os.getpid(),
-                "processStartTimeUtc": "1999-01-01T00:00:00.000Z",
-                "hostname": socket.gethostname().upper(),
-                "expiresAtUtc": "2099-01-01T00:00:00.000Z",
-            }), encoding="utf-8")
+            lock.lock_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "ownerAppId": "legacy-app",
+                        "pid": os.getpid(),
+                        "processStartTimeUtc": "1999-01-01T00:00:00.000Z",
+                        "hostname": socket.gethostname().upper(),
+                        "expiresAtUtc": "2099-01-01T00:00:00.000Z",
+                    }
+                ),
+                encoding="utf-8",
+            )
             held_stale, stale_env = PidSentinelLock.inspect_lock(lock.lock_path)
             self.assertFalse(held_stale)
             self.assertIsNotNone(stale_env)
@@ -195,10 +225,21 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
             self.assertTrue(lock.acquire())
             lock.release()
 
+            from foundation_core.locks import reclaim_stale_lock
+
+            self.assertTrue(lock.acquire())
+            try:
+                self.assertFalse(reclaim_stale_lock(lock.lock_path))
+                self.assertTrue(lock.lock_path.exists())
+            finally:
+                lock.release()
+
     def test_logging_std35_ring_buffer_and_crash_dumper_std43_pii_scrub_retention(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log_dir = (Path(tmp) / "logs").resolve()
-            sink = RollingLogSink(log_dir, app_version="0.5.4", default_slice="core.worker", ring_buffer_size=50, retention_days=30)
+            sink = RollingLogSink(
+                log_dir, app_version="0.5.4", default_slice="core.worker", ring_buffer_size=50, retention_days=30
+            )
             for idx in range(60):
                 line = sink.write_line("info", f"step {idx}")
             self.assertIn("[v0.5.4]", line)
@@ -213,18 +254,31 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
             self.assertEqual(sink.prune_old_logs(), 1)
             self.assertFalse(old_rot.exists())
 
-            secret_msg = rf"Failed reading {Path.home()}\secret.json with Bearer supersecrettoken123 and https://discord.com/api/webhooks/1234/abcd"
+            secret_msg = (
+                rf"Failed reading {Path.home()}\secret.json with Bearer supersecrettoken123 "
+                "and https://discord.com/api/webhooks/1234/abcd"
+            )
             scrubbed = sanitize_pii_text(secret_msg)
             self.assertIn("[USER_HOME]", scrubbed)
             self.assertNotIn("supersecrettoken123", scrubbed)
             self.assertNotIn("1234/abcd", scrubbed)
 
-            dumper = CrashDumper(log_dir, "neuroplay", "0.5.4", app_archetype="SIS", runtime_mode="development", recent_logs_provider=sink.recent_lines, max_bundles=20)
+            dumper = CrashDumper(
+                log_dir,
+                "neuroplay",
+                "0.5.4",
+                app_archetype="SIS",
+                runtime_mode="development",
+                recent_logs_provider=sink.recent_lines,
+                max_bundles=20,
+            )
             for idx in range(23):
                 try:
                     raise RuntimeError(f"boom {idx} at {Path.home()}\\save token=my_secret_{idx}")
                 except RuntimeError as exc:
-                    path = dumper.write_crash_report(type(exc), exc, exc.__traceback__, argv=["app.py", "--automation-token", "tok_xyz"])
+                    path = dumper.write_crash_report(
+                        type(exc), exc, exc.__traceback__, argv=["app.py", "--automation-token", "tok_xyz"]
+                    )
             bundles = list((log_dir / "crashes").glob("crash_*.json"))
             self.assertEqual(len(bundles), 20)
             doc = json.loads(path.read_text(encoding="utf-8"))
@@ -241,7 +295,11 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
             parse_automation_cli_args("neuroplay", ["--automation-port", "0"], env={})
         self.assertEqual(ctx.exception.exit_code, AUTOMATION_DISABLED_EXIT_CODE)
 
-        opts = parse_automation_cli_args("neuroplay", ["--automation-port", "0", "--automation-token", "np-secret-054"], env={"NEUROPLAY_TEST_AUTOMATION": "1"})
+        opts = parse_automation_cli_args(
+            "neuroplay",
+            ["--automation-port", "0", "--automation-token", "np-secret-054"],
+            env={"NEUROPLAY_TEST_AUTOMATION": "1"},
+        )
         self.assertIsNotNone(opts)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -264,50 +322,96 @@ class TestFoundationCoreNeuroPlayParity(unittest.TestCase):
                 self.assertEqual(e401.exception.code, 401)
                 # External Origin (403)
                 with self.assertRaises(urllib.error.HTTPError) as e403:
-                    urllib.request.urlopen(urllib.request.Request(f"{base}/v1/health", headers={"Authorization": f"Bearer {opts.bearer_token}", "Origin": "https://evil.example"}))
+                    urllib.request.urlopen(
+                        urllib.request.Request(
+                            f"{base}/v1/health",
+                            headers={"Authorization": f"Bearer {opts.bearer_token}", "Origin": "https://evil.example"},
+                        )
+                    )
                 self.assertEqual(e403.exception.code, 403)
                 # Non-loopback Host header via raw TCP (403) + bracketed IPv6 loopback Host ([::1]:port -> 200)
                 with socket.create_connection(("127.0.0.1", srv.automation_port), timeout=3) as sock:
-                    sock.sendall(f"GET /v1/health HTTP/1.1\r\nHost: evil.example.com\r\nAuthorization: Bearer {opts.bearer_token}\r\nConnection: close\r\n\r\n".encode("ascii"))
+                    sock.sendall(
+                        (
+                            "GET /v1/health HTTP/1.1\r\n"
+                            "Host: evil.example.com\r\n"
+                            f"Authorization: Bearer {opts.bearer_token}\r\n"
+                            "Connection: close\r\n\r\n"
+                        ).encode("ascii")
+                    )
                     raw_resp = sock.recv(4096)
                 self.assertTrue(raw_resp.startswith(b"HTTP/1.1 403") or raw_resp.startswith(b"HTTP/1.0 403"), raw_resp)
                 with socket.create_connection(("127.0.0.1", srv.automation_port), timeout=3) as sock:
-                    sock.sendall(f"GET /v1/health HTTP/1.1\r\nHost: [::1]:{srv.automation_port}\r\nAuthorization: Bearer {opts.bearer_token}\r\nConnection: close\r\n\r\n".encode("ascii"))
+                    sock.sendall(
+                        (
+                            "GET /v1/health HTTP/1.1\r\n"
+                            f"Host: [::1]:{srv.automation_port}\r\n"
+                            f"Authorization: Bearer {opts.bearer_token}\r\n"
+                            "Connection: close\r\n\r\n"
+                        ).encode("ascii")
+                    )
                     v6_resp = sock.recv(4096)
                 self.assertTrue(v6_resp.startswith(b"HTTP/1.1 200") or v6_resp.startswith(b"HTTP/1.0 200"), v6_resp)
 
                 headers = {"Authorization": f"Bearer {opts.bearer_token}", "Content-Type": "application/json"}
-                health = json.loads(urllib.request.urlopen(urllib.request.Request(f"{base}/v1/health", headers=headers)).read())
+                health = json.loads(
+                    urllib.request.urlopen(urllib.request.Request(f"{base}/v1/health", headers=headers)).read()
+                )
                 self.assertTrue(health["isPassed"])
                 self.assertEqual(health["data"]["automationPort"], srv.automation_port)
                 self.assertTrue(health["data"]["generatedAtUtc"].endswith("Z"))
 
-                state = json.loads(urllib.request.urlopen(urllib.request.Request(f"{base}/v1/state", headers=headers)).read())
+                state = json.loads(
+                    urllib.request.urlopen(urllib.request.Request(f"{base}/v1/state", headers=headers)).read()
+                )
                 self.assertEqual(state["data"]["activeView"], "dashboard")
 
                 # Unsupported snapshotFormat (400)
-                bad_fmt_body = json.dumps({"filePath": str(shot_root / "bad.jpg"), "snapshotFormat": "jpg"}).encode("utf-8")
+                bad_fmt_body = json.dumps({"filePath": str(shot_root / "bad.jpg"), "snapshotFormat": "jpg"}).encode(
+                    "utf-8"
+                )
                 with self.assertRaises(urllib.error.HTTPError) as bad_fmt:
-                    urllib.request.urlopen(urllib.request.Request(f"{base}/v1/snapshot", data=bad_fmt_body, headers=headers, method="POST"))
+                    urllib.request.urlopen(
+                        urllib.request.Request(f"{base}/v1/snapshot", data=bad_fmt_body, headers=headers, method="POST")
+                    )
                 self.assertEqual(bad_fmt.exception.code, 400)
 
                 # Escape snapshot root (403)
                 esc_body = json.dumps({"filePath": str(root / "outside.png")}).encode("utf-8")
                 with self.assertRaises(urllib.error.HTTPError) as esc:
-                    urllib.request.urlopen(urllib.request.Request(f"{base}/v1/snapshot", data=esc_body, headers=headers, method="POST"))
+                    urllib.request.urlopen(
+                        urllib.request.Request(f"{base}/v1/snapshot", data=esc_body, headers=headers, method="POST")
+                    )
                 self.assertEqual(esc.exception.code, 403)
 
                 dest_png = shot_root / "cap.png"
-                snap_res = json.loads(urllib.request.urlopen(urllib.request.Request(f"{base}/v1/snapshot", data=json.dumps({"filePath": str(dest_png)}).encode("utf-8"), headers=headers, method="POST")).read())
+                snap_res = json.loads(
+                    urllib.request.urlopen(
+                        urllib.request.Request(
+                            f"{base}/v1/snapshot",
+                            data=json.dumps({"filePath": str(dest_png)}).encode("utf-8"),
+                            headers=headers,
+                            method="POST",
+                        )
+                    ).read()
+                )
                 self.assertEqual(snap_res["data"]["width"], 4)
                 self.assertEqual(snap_res["data"]["height"], 4)
                 self.assertEqual(snap_res["data"]["snapshotFormat"], "png")
                 self.assertTrue(dest_png.read_bytes().startswith(b"\x89PNG"))
 
-                live_png = urllib.request.urlopen(urllib.request.Request(f"{base}/v1/snapshot.png", headers={"Authorization": f"Bearer {opts.bearer_token}"})).read()
+                live_png = urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"{base}/v1/snapshot.png", headers={"Authorization": f"Bearer {opts.bearer_token}"}
+                    )
+                ).read()
                 self.assertTrue(live_png.startswith(b"\x89PNG"))
 
-                sd_res = json.loads(urllib.request.urlopen(urllib.request.Request(f"{base}/v1/shutdown", data=b"{}", headers=headers, method="POST")).read())
+                sd_res = json.loads(
+                    urllib.request.urlopen(
+                        urllib.request.Request(f"{base}/v1/shutdown", data=b"{}", headers=headers, method="POST")
+                    ).read()
+                )
                 self.assertTrue(sd_res["data"]["isShuttingDown"])
                 time.sleep(0.15)
                 self.assertTrue(shutdown_flag["called"])

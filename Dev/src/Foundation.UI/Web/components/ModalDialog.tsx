@@ -1,9 +1,10 @@
 ﻿// @module: ModalDialog
-// @purpose: Accessible native HTML <dialog> modal wrapper and ConfirmActionModal with top-layer backdrop, Escape dismissal, and light-dismiss support.
-// @depends-on: react, lucide-react
+// @purpose: Accessible native HTML <dialog> modal wrapper and ConfirmActionModal with top-layer backdrop,
+//           Escape dismissal, and light-dismiss support.
+// @depends-on: react
 // @exports: ModalDialog, ModalDialogProps, ConfirmActionModal, ConfirmActionModalProps
 
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useId, useRef } from "react";
 
 export interface ModalDialogProps {
   open: boolean;
@@ -23,37 +24,73 @@ export interface ConfirmActionModalProps {
   onCancel: () => void;
 }
 
-export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
-  open,
-  title,
-  message,
-  confirmLabel = 'Confirm Stop',
-  cancelLabel = 'Keep Running',
-  onConfirm,
-  onCancel,
-}) => {
+function useNativeDialog(open: boolean) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const titleId = useId();
-  const descId = useId();
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+
     if (open && !dialog.open) {
+      dialog.returnValue = "";
       dialog.showModal();
     } else if (!open && dialog.open) {
-      dialog.close();
+      dialog.close("programmatic");
     }
   }, [open]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
+
+    const handleClick = (event: MouseEvent) => {
+      if (event.target !== dialog) return;
+
+      const rect = dialog.getBoundingClientRect();
+      const clickedInside =
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom;
+      if (!clickedInside) dialog.close("backdrop");
+    };
+
+    dialog.addEventListener("click", handleClick);
+    return () => dialog.removeEventListener("click", handleClick);
+  }, []);
+
+  return dialogRef;
+}
+
+export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
+  open,
+  title,
+  message,
+  confirmLabel = "Confirm Stop",
+  cancelLabel = "Keep Running",
+  onConfirm,
+  onCancel
+}) => {
+  const dialogRef = useNativeDialog(open);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  const handleClose = () => {
+    const dialog = dialogRef.current;
+    if (!dialog || dialog.open) return;
+    if (dialog.returnValue === "programmatic" || dialog.returnValue === "confirm") return;
+
+    onCancel();
+  };
 
   return (
     <dialog
       ref={dialogRef}
-      className="sl-dialog sl-login-gate"
+      className="sl-dialog"
       aria-labelledby={titleId}
-      aria-describedby={descId}
-      onClose={onCancel}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      aria-describedby={descriptionId}
+      onClose={handleClose}
+      {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="sl-dialog-inner">
         <div className="sl-card-header">
@@ -61,23 +98,22 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
             {title}
           </h2>
         </div>
-        <p id={descId} style={{ margin: 0, color: 'var(--sl-text-secondary)', fontSize: '0.88rem', lineHeight: 1.5 }}>
+        <p
+          id={descriptionId}
+          style={{ margin: 0, color: "var(--sl-text-secondary)", fontSize: "0.88rem", lineHeight: 1.5 }}
+        >
           {message}
         </p>
-        <div className="sl-row" style={{ justifyContent: 'flex-end', marginTop: '0.35rem' }}>
-          <button
-            type="button"
-            className="sl-btn sl-btn-sm"
-            onClick={() => dialogRef.current?.close()}
-          >
+        <div className="sl-row" style={{ justifyContent: "flex-end", marginTop: "0.35rem" }}>
+          <button type="button" className="sl-btn sl-btn-sm" onClick={() => dialogRef.current?.close("cancel")}>
             {cancelLabel}
           </button>
           <button
             type="button"
             className="sl-btn sl-btn-danger sl-btn-sm"
             onClick={() => {
+              dialogRef.current?.close("confirm");
               onConfirm();
-              dialogRef.current?.close();
             }}
           >
             {confirmLabel}
@@ -88,57 +124,25 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   );
 };
 
-export const ModalDialog: React.FC<ModalDialogProps> = ({
-  open,
-  title,
-  wide = false,
-  onClose,
-  children,
-}) => {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
+export const ModalDialog: React.FC<ModalDialogProps> = ({ open, title, wide = false, onClose, children }) => {
+  const dialogRef = useNativeDialog(open);
   const titleId = useId();
 
-  useEffect(() => {
+  const handleClose = () => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || dialog.open) return;
+    if (dialog.returnValue === "programmatic") return;
 
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if ('closedBy' in HTMLDialogElement.prototype) return;
-
-    const handleClick = (event: MouseEvent) => {
-      if (event.target === dialog) {
-        const rect = dialog.getBoundingClientRect();
-        const clickedInDialog =
-          event.clientX >= rect.left &&
-          event.clientX <= rect.right &&
-          event.clientY >= rect.top &&
-          event.clientY <= rect.bottom;
-        if (!clickedInDialog) {
-          dialog.close();
-        }
-      }
-    };
-
-    dialog.addEventListener('click', handleClick);
-    return () => dialog.removeEventListener('click', handleClick);
-  }, []);
+    onClose();
+  };
 
   return (
     <dialog
       ref={dialogRef}
-      className={`sl-dialog${wide ? ' sl-dialog-wide' : ''}`}
+      className={`sl-dialog${wide ? " sl-dialog-wide" : ""}`}
       aria-labelledby={titleId}
-      onClose={onClose}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      onClose={handleClose}
+      {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="sl-dialog-inner">
         <div className="sl-card-header">
@@ -148,7 +152,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
           <button
             type="button"
             className="sl-btn sl-btn-sm"
-            onClick={() => dialogRef.current?.close()}
+            onClick={() => dialogRef.current?.close("dismiss")}
             aria-label="Close dialog"
           >
             Close Modal (Esc)

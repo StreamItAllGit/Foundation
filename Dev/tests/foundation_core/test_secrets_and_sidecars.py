@@ -1,5 +1,6 @@
 # @module: Foundation.Tests.Python.SecretsAndSidecars
-# @purpose: Unit and C#<->Python interop tests for foundation_core.secrets (DPAPI) and foundation_core.sidecars (Standard 44).
+# @purpose: Unit and C#<->Python interop tests for foundation_core.secrets (DPAPI) and
+#           foundation_core.sidecars (Standard 44).
 # @depends-on: hashlib, json, os, pathlib, tempfile, unittest, zlib, foundation_core
 # @exports: SecretsAndSidecarsTests
 
@@ -7,11 +8,10 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
-import zlib
+from pathlib import Path
 
 SRC_DIR = Path(__file__).resolve().parents[2] / "src"
 if str(SRC_DIR) not in sys.path:
@@ -68,6 +68,19 @@ class SecretsAndSidecarsTests(unittest.TestCase):
             with self.assertRaises(DpapiDecryptError):
                 _ = store.get_secret("DiscordWebhook")
             self.assertEqual(store.secrets_file_path.read_bytes(), corrupt_bytes)
+
+    def test_dpapi_fails_closed_on_non_windows_unless_explicitly_opted_in(self) -> None:
+        from unittest import mock
+
+        from foundation_core.secrets import _call_dpapi
+
+        with mock.patch("foundation_core.secrets.os.name", "posix"):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("FOUNDATION_ALLOW_INSECURE_PLAINTEXT_SECRETS", None)
+                with self.assertRaises(NotImplementedError):
+                    _call_dpapi(b"secret", protect=True)
+            with mock.patch.dict(os.environ, {"FOUNDATION_ALLOW_INSECURE_PLAINTEXT_SECRETS": "1"}, clear=False):
+                self.assertEqual(_call_dpapi(b"secret", protect=True), b"secret")
 
     def test_crc32_and_single_pass_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
